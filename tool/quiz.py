@@ -210,6 +210,11 @@ def render_tiktok(qs, t):
         blit(row, text_layer(lab, "jua", 66, WHITE), 810 - text_w(lab, "jua", 66) - 20, 62, left=True)
         blit(im, row, W / 2 + 200 * (1 - b), y)
     button(im, "댓글로 점수 남기기!", 1290, lt - 2.2)
+    b = ease((lt - 3.0) / 0.4)
+    if b > 0:
+        ly = text_layer("일퍼센트 팔로우하고 매일 도전!", "jua", 58, YEL).copy()
+        if b < 1: ly.putalpha(ly.getchannel("A").point(lambda v: int(v * b)))
+        blit(im, ly, W / 2, 1440)
     return im
 
 # ---------------- audio ----------------
