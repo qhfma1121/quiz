@@ -22,7 +22,7 @@ python quiz.py list                  # 문제은행.md 갱신, 남은 문제 수
 
 ## 채널 운영
 - `channel/틱톡_채널기획.md`: 채널 이름, 바이오, 시리즈, 업로드 일정, 캡션, 해시태그, 댓글 운영, 수익화
-- `channel/profile.png`: 프로필 사진, `channel/cover_10문제.png`: 커버 이미지
+- `channel/profile_A~C.png`: 일퍼센트 프로필 사진 3종, `channel/cover_10문제.png`: 커버 이미지
 
 ## 폰트
 Black Han Sans, Jua — SIL Open Font License 1.1 (상업적 사용 가능)
