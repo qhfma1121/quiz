@@ -380,6 +380,37 @@ def make_shorts(q, seed):
         f.write(f"[고정 댓글]\n✅ 정답: {q['ans'] + 1}번 {q['choices'][q['ans']]}\n{' '.join(q['expl'])}\n")
     return base + ".mp4"
 
+TEASER_ORDER = ["수학 함정", "넌센스", "관계·논리", "시간·요일", "수열", "상식", "맞춤법"]
+def make_cover(qs, path, seed=0):
+    """틱톡 커버(썸네일) 1080x1920: 핵심 내용은 가운데 안전 영역(위 250, 아래 450 피함)에 배치"""
+    n = len(qs)
+    tq = sorted(enumerate(qs), key=lambda iq: TEASER_ORDER.index(iq[1]["cat"]))[0]
+    qi, q = tq
+    im = Image.new("RGBA", (W, H), (8, 8, 10, 255)); d = ImageDraw.Draw(im)
+    rng = random.Random(seed)
+    for _ in range(40):  # 배경 물음표 장식
+        x, y, s = rng.randrange(0, W), rng.randrange(0, H), rng.randrange(60, 160)
+        ly = text_layer("?", "bhs", s, (40, 40, 46, 255)); blit(im, ly.rotate(rng.randrange(-30, 30), expand=True), x, y)
+    blit(im, text_layer("전세계 1%만", "bhs", 130, YEL, 5), W / 2, 380)
+    blit(im, text_layer("다 맞히는", "bhs", 130, WHITE, 5), W / 2, 530)
+    blit(im, text_layer(f"{n}문제", "bhs", 280, WHITE, 8), W / 2, 760)
+    # 맛보기 문제 카드
+    card = Image.new("RGBA", (960, 380), (0, 0, 0, 0)); dc = ImageDraw.Draw(card)
+    dc.rounded_rectangle((0, 0, 959, 379), 36, fill=BG_PANEL, outline=YEL, width=8)
+    blit(card, text_layer(f"Q{qi + 1}", "bhs", 64, RED), 70, 70, left=False)
+    hs = fit(q["header"], "jua", 66, 760)
+    blit(card, text_layer(q["header"], "jua", hs, INK), 520, 70)
+    fs = min(fit(ln, "jua", 60, 860) for ln in q["box"]); lh = fs * 1.35
+    y0 = 230 - lh * (len(q["box"]) - 1) / 2
+    for i, ln in enumerate(q["box"]): blit(card, text_layer(ln, "jua", fs, INK), 480, y0 + i * lh)
+    im.alpha_composite(card.rotate(-2, expand=True, resample=Image.BICUBIC), (int(W / 2 - 490), 960))
+    blit(im, text_layer("몇 개 맞힐 수 있을까?", "bhs", 96, YEL), W / 2, 1450)
+    # 채널 태그
+    tag = text_layer("일퍼센트", "bhs", 56, (8, 8, 10, 255)); tw = tag.width + 50
+    pill = Image.new("RGBA", (tw, 90), (0, 0, 0, 0)); ImageDraw.Draw(pill).rounded_rectangle((0, 0, tw - 1, 89), 45, fill=YEL)
+    blit(pill, tag, tw / 2, 47); blit(im, pill, W / 2, 230)
+    im.convert("RGB").save(path, quality=92)
+
 def make_tiktok(qs, seed):
     n = len(qs); dur = INTRO_TT + n * QLEN_TT + OUTRO_TT
     base = next_name("tiktok")
@@ -396,6 +427,7 @@ def make_tiktok(qs, seed):
     add(fx, s_fanfare(), to + 2.2)
     build_audio(base + ".wav", dur, seed, 140, fx)
     encode(lambda t: render_tiktok(qs, t), dur, base + ".wav", base + ".mp4")
+    make_cover(qs, base + "_썸네일.jpg", seed)
     rng = random.Random(seed)
     with open(base + ".txt", "w", encoding="utf-8") as f:
         f.write("[캡션] (아래를 그대로 복사)\n" + rng.choice(TT_HOOKS).format(n=n) + "\n" + hashtags(qs, rng) + "\n\n")
