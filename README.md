@@ -20,6 +20,10 @@ python quiz.py list                  # 문제은행.md 갱신, 남은 문제 수
 - 사용한 문제는 `tool/used.json`에 기록되어 다음 영상에서 중복되지 않습니다.
 - 문제 추가는 `tool/bank.json`에 같은 형식으로 넣으면 됩니다.
 
+## 채널 운영
+- `channel/틱톡_채널기획.md`: 채널 이름, 바이오, 시리즈, 업로드 일정, 캡션, 해시태그, 댓글 운영, 수익화
+- `channel/profile.png`: 프로필 사진, `channel/cover_10문제.png`: 커버 이미지
+
 ## 폰트
 Black Han Sans, Jua — SIL Open Font License 1.1 (상업적 사용 가능)
 배경음·효과음은 코드로 합성하므로 외부 음원 저작권 문제가 없습니다.

@@ -336,7 +336,28 @@ def next_name(prefix):
     while os.path.exists(f"{OUT}/{prefix}_{i:02d}.mp4"): i += 1
     return f"{OUT}/{prefix}_{i:02d}"
 
-TAGS = "#퀴즈 #두뇌퀴즈 #상식퀴즈 #IQ테스트 #넌센스퀴즈 #shorts"
+CAT_TAGS = {"시간·요일": ["#요일퀴즈", "#시계퀴즈", "#논리퀴즈", "#두뇌게임"],
+            "수학 함정": ["#수학퀴즈", "#수학문제", "#계산퀴즈", "#함정문제"],
+            "넌센스": ["#넌센스퀴즈", "#넌센스", "#말장난"],
+            "관계·논리": ["#논리퀴즈", "#추리퀴즈", "#가족관계"],
+            "상식": ["#상식퀴즈", "#잡학상식", "#과학상식"],
+            "맞춤법": ["#맞춤법", "#맞춤법퀴즈", "#국어퀴즈"],
+            "수열": ["#수열퀴즈", "#규칙찾기", "#IQ테스트"]}
+TT_HOOKS = ["{n}문제 중 몇 개 맞혔어? 🧠 솔직하게 댓글로 점수 남겨줘 👇",
+            "끝까지 다 맞히면 상위 1% 인정 🏆 몇 개 맞혔어?",
+            "친구 태그해서 누가 더 많이 맞히나 대결해봐 👀 점수는 댓글로!",
+            "{n}개 다 맞힌 사람 아직 한 명도 없음 ㅋㅋ 너는 몇 개?",
+            "1분 두뇌 테스트 ⏱ 몇 개 맞혔는지 댓글로 👇"]
+def hashtags(qs, rng, last="#fyp"):
+    """고정 2개 + 많이 나온 유형 2~3개 + 범용 1개 = 5~6개"""
+    cnt = {}
+    for q in qs: cnt[q["cat"]] = cnt.get(q["cat"], 0) + 1
+    top = sorted(cnt, key=lambda c: -cnt[c])[:3]
+    tags = ["#두뇌퀴즈", "#퀴즈"]
+    for c in top:
+        t = rng.choice(CAT_TAGS[c])
+        if t not in tags: tags.append(t)
+    return " ".join(tags[:5] + [last])
 
 def make_shorts(q, seed):
     base = next_name(f"shorts_{q['id']}")
@@ -347,9 +368,11 @@ def make_shorts(q, seed):
     for k, tt in enumerate((.2, .45, 1.0)): add(fx, s_pop(800 + k * 250), SHORTS_OUTRO + tt)
     build_audio(base + ".wav", SHORTS_DUR, seed, 124, fx, duck=[(T_SHORTS["count"], T_SHORTS["reveal"])])
     encode(lambda t: render_shorts(q, t), SHORTS_DUR, base + ".wav", base + ".mp4")
+    rng = random.Random(seed)
     with open(base + ".txt", "w", encoding="utf-8") as f:
-        f.write(f"[제목] 전세계 1%만 맞히는 문제 - {q['header']}\n[설명] 정답을 댓글로 남겨주세요! {TAGS}\n"
-                f"[고정 댓글] 정답: {q['ans'] + 1}번 {q['choices'][q['ans']]} / {' '.join(q['expl'])}\n")
+        f.write(f"[제목] 전세계 1%만 맞히는 문제 - {q['header']}\n")
+        f.write("[캡션]\n이거 답 몇이야? 댓글로 정답 남겨줘 👇\n" + hashtags([q], rng, "#shorts") + "\n\n")
+        f.write(f"[고정 댓글]\n✅ 정답: {q['ans'] + 1}번 {q['choices'][q['ans']]}\n{' '.join(q['expl'])}\n")
     return base + ".mp4"
 
 def make_tiktok(qs, seed):
@@ -368,9 +391,12 @@ def make_tiktok(qs, seed):
     add(fx, s_fanfare(), to + 2.2)
     build_audio(base + ".wav", dur, seed, 140, fx)
     encode(lambda t: render_tiktok(qs, t), dur, base + ".wav", base + ".mp4")
+    rng = random.Random(seed)
     with open(base + ".txt", "w", encoding="utf-8") as f:
-        f.write(f"[설명] {n}문제 중 몇 개 맞혔나요? 댓글로 점수 남겨주세요! #퀴즈 #두뇌퀴즈 #상식퀴즈 #IQ테스트 #fyp\n[고정 댓글] 정답\n")
-        for i, q in enumerate(qs): f.write(f"Q{i + 1}. {q['choices'][q['ans']]}\n")
+        f.write("[캡션] (아래를 그대로 복사)\n" + rng.choice(TT_HOOKS).format(n=n) + "\n" + hashtags(qs, rng) + "\n\n")
+        f.write("[고정 댓글] (댓글 50개 이상 쌓인 뒤 작성 후 고정)\n✅ 정답\n")
+        f.write(" / ".join(f"Q{i + 1}. {q['choices'][q['ans']]}" for i, q in enumerate(qs)))
+        f.write(f"\n{n}개 다 맞힌 사람 댓글에 🏆 달아드림!\n")
     return base + ".mp4", dur
 
 def write_list(bank, used):
