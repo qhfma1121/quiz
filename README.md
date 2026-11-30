@@ -1,0 +1,25 @@
+# 퀴즈 쇼츠 생성기
+
+문제은행(`tool/bank.json`)에서 문제를 골라 유튜브 쇼츠/틱톡용 퀴즈 영상(배경음·효과음 포함)을 자동으로 만듭니다.
+
+## 준비
+- Python 3, ffmpeg
+- `pip install numpy pillow fonttools`
+
+## 사용법
+```bash
+cd tool
+python quiz.py shorts --count 3      # 쇼츠: 문제 1개씩, 26초
+python quiz.py tiktok --count 10     # 틱톡: 10문제 연속(약 73초), 마지막에 점수 묻기
+python quiz.py shorts --ids M4,G3    # 특정 문제 지정
+python quiz.py list                  # 문제은행.md 갱신, 남은 문제 수 확인
+```
+옵션: `--reuse` 이미 쓴 문제 허용, `--dry` 사용 기록 안 남김, `--seed N` 배경음 고정
+
+- 결과물은 `output/`에 저장됩니다 (영상 + 제목/설명/고정 댓글용 정답 `.txt`).
+- 사용한 문제는 `tool/used.json`에 기록되어 다음 영상에서 중복되지 않습니다.
+- 문제 추가는 `tool/bank.json`에 같은 형식으로 넣으면 됩니다.
+
+## 폰트
+Black Han Sans, Jua — SIL Open Font License 1.1 (상업적 사용 가능)
+배경음·효과음은 코드로 합성하므로 외부 음원 저작권 문제가 없습니다.
