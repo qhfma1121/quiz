@@ -20,6 +20,15 @@ python quiz.py list                  # 문제은행.md 갱신, 남은 문제 수
 - 사용한 문제는 `tool/used.json`에 기록되어 다음 영상에서 중복되지 않습니다.
 - 문제 추가는 `tool/bank.json`에 같은 형식으로 넣으면 됩니다.
 
+## 상식 TOP 영상 (틱톡용, 약 73초)
+```bash
+cd tool
+python facts.py                 # 1%만 아는 충격 사실 TOP 7 (7위부터 1위까지 거꾸로 공개)
+python facts.py --ids S3,S13    # 특정 사실 지정
+```
+- 사실 목록: `tool/facts.json` (wow 점수가 높은 사실이 1위로 배치됨, 같은 topic은 한 영상에 하나만)
+- 사용 기록: `tool/facts_used.json`
+
 ## 채널 운영
 - `channel/틱톡_채널기획.md`: 채널 이름, 바이오, 시리즈, 업로드 일정, 캡션, 해시태그, 댓글 운영, 수익화
 - `channel/profile_A~C.png`: 일퍼센트 프로필 사진 3종, `channel/cover_10문제.png`: 커버 이미지
