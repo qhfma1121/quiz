@@ -29,6 +29,19 @@ python facts.py --ids S3,S13    # 특정 사실 지정
 - 사실 목록: `tool/facts.json` (wow 점수가 높은 사실이 1위로 배치됨, 같은 topic은 한 영상에 하나만)
 - 사용 기록: `tool/facts_used.json`
 
+## 리듬 쇼츠 (저작권 만료곡 멜로디, 1분 이상)
+```bash
+cd tool
+python music.py ball     # 반짝반짝 작은 별: 블록 위 공 튀기기
+python music.py piano    # 환희의 송가: 떨어지는 음표 + 피아노
+python music.py circle   # 징글벨: 원 안에서 튕기며 선 무늬 그리기
+python music.py all
+```
+- 최신 곡(K팝 등)은 멜로디만 따라 해도 저작권 침해라 넣지 않습니다. 곡 추가는 `SONGS`에 저작권이 끝난 곡만.
+
+## 기타 실험 형식
+- `emoji_quiz.py` 이모지 영화 퀴즈, `balance.py` 밸런스 게임, `sim.py` 공 탈출 시뮬레이션, `mascot.py` 마스코트 '일퍼'
+
 ## 채널 운영
 - `channel/틱톡_채널기획.md`: 채널 이름, 바이오, 시리즈, 업로드 일정, 캡션, 해시태그, 댓글 운영, 수익화
 - `channel/profile_A~C.png`: 일퍼센트 프로필 사진 3종, `channel/cover_10문제.png`: 커버 이미지
