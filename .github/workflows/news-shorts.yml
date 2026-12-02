@@ -1,0 +1,47 @@
+name: 뉴스 쇼츠 매일 자동 업로드
+
+on:
+  schedule:
+    - cron: "47 23 * * *"   # 매일 한국시간 오전 8시 47분 (UTC 23:47)
+  workflow_dispatch:         # Actions 탭에서 수동 실행도 가능
+
+permissions:
+  contents: write            # 사용한 뉴스 기록(news_used.json) 커밋용
+
+concurrency: news-shorts
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install numpy pillow fonttools requests
+      - name: 뉴스 → 대본 → 이미지 → 음성 → 영상 → 업로드
+        working-directory: tool
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TYPECAST_API_KEY: ${{ secrets.TYPECAST_API_KEY }}
+          TYPECAST_VOICE_ID: ${{ secrets.TYPECAST_VOICE_ID }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY: ${{ vars.YT_PRIVACY || 'private' }}
+        run: python news.py run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: news-shorts
+          path: |
+            output/news_*/video.mp4
+            output/news_*/upload.txt
+          retention-days: 14
+      - name: 사용한 뉴스 기록 저장
+        run: |
+          git config user.name "news-bot"
+          git config user.email "news-bot@users.noreply.github.com"
+          git add tool/news_used.json && git commit -m "뉴스 쇼츠 사용 기록" && git push || echo "변경 없음"
