@@ -1,0 +1,154 @@
+<title>2026 연말 영수증</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Nanum+Gothic+Coding:wght@400;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a playful year-end test people share with friends
+   IDEA a thermal receipt printed for your whole year, handed over the counter on Dec 31
+   PICTURE the receipt itself, large, with line items from your answers and a barcode
+   COLOUR tomato red ground, white ink, receipt paper white with black print
+   TYPE Black Han Sans display + Nanum Gothic Coding for the receipt, Noto Sans KR text
+   LAYOUT laptop: title and start on the left, sample receipt on the right; phone: title, receipt, button */
+:root{color-scheme:light;--bg:#d8382a;--bg2:#b42a1f;--ink:#fff;--paper:#fbfaf6;--print:#1b1b1b;--faint:#7a766d}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{min-height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans KR",system-ui,sans-serif;margin:0;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1080px;margin:0 auto}
+.intro{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,400px);gap:clamp(24px,5vw,72px);align-items:center}
+h1{font:400 clamp(44px,7vw,80px)/1.05 "Black Han Sans",sans-serif;letter-spacing:-.01em;margin:0 0 16px}
+.lead{font-size:18px;max-width:30em;margin:0 0 24px;opacity:.95}
+.btn{font:700 18px "Noto Sans KR",sans-serif;padding:16px 28px;min-height:56px;border-radius:14px;border:0;background:var(--paper);color:var(--print);cursor:pointer;box-shadow:0 4px 0 var(--bg2)}
+.btn:hover{transform:translateY(-1px)}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 var(--bg2)}
+.btn.line{background:transparent;color:var(--ink);border:2px solid var(--ink);box-shadow:none}
+.meta{margin-top:18px;font-size:14px;opacity:.85}
+.receipt{background:var(--paper);color:var(--print);font:15px/1.55 "Nanum Gothic Coding",monospace;padding:28px 24px 36px;position:relative;filter:drop-shadow(0 18px 24px rgba(60,0,0,.35));-webkit-mask:linear-gradient(#000,#000) top/100% calc(100% - 12px) no-repeat,conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/16px 12px repeat-x;mask:linear-gradient(#000,#000) top/100% calc(100% - 12px) no-repeat,conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/16px 12px repeat-x}
+.intro .receipt{transform:rotate(2deg)}
+.rc-h{text-align:center;font-weight:700;font-size:20px;letter-spacing:.04em}
+.rc-s{text-align:center;color:var(--faint);font-size:13px}
+.dash{border-top:2px dashed var(--print);margin:12px 0;opacity:.7}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px}
+.row span:last-child{white-space:nowrap;text-align:right}
+.row.sm{font-size:13px;color:var(--faint)}
+.total{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;font-weight:700;font-size:18px;align-items:baseline}
+.total b{text-align:right;font:400 24px/1.2 "Black Han Sans",sans-serif}
+.bars{height:52px;margin:14px auto 4px;display:flex;justify-content:center;align-items:stretch;gap:0}
+.bars i{display:block;background:var(--print)}
+.center{text-align:center}
+.quiz{max-width:560px;margin:0 auto}
+.prog{display:flex;justify-content:space-between;font-size:15px;font-weight:500;margin-bottom:8px}
+.track{height:8px;background:var(--bg2);border-radius:99px;overflow:hidden}
+.track div{height:100%;background:var(--paper);transition:width .3s}
+.q{font:400 clamp(28px,5vw,38px)/1.25 "Black Han Sans",sans-serif;margin:28px 0 22px}
+.opts{display:grid;gap:12px}
+.opt{font:500 17px "Noto Sans KR",sans-serif;text-align:left;padding:16px 18px;min-height:60px;border-radius:14px;border:2px solid rgba(255,255,255,.55);background:rgba(255,255,255,.08);color:var(--ink);cursor:pointer;display:flex;gap:12px;align-items:center}
+.opt:hover,.opt:focus-visible{background:var(--paper);color:var(--print);border-color:var(--paper);outline:none}
+.opt em{font-style:normal;font:400 20px "Black Han Sans",sans-serif;opacity:.7;width:1.2em}
+.back{margin-top:18px;background:none;border:0;color:var(--ink);font:500 15px "Noto Sans KR",sans-serif;cursor:pointer;padding:10px 0;min-height:44px;text-decoration:underline}
+.result{display:grid;grid-template-columns:minmax(0,420px) minmax(0,1fr);gap:clamp(24px,5vw,64px);align-items:start}
+.result h2{font:400 clamp(34px,5vw,52px)/1.1 "Black Han Sans",sans-serif;margin:6px 0 14px}
+.kick{font-size:16px;font-weight:700;opacity:.9;margin:0}
+.desc{font-size:17px;margin:0 0 20px}
+.pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));gap:12px;margin:0 0 22px}
+.pairs div{background:rgba(0,0,0,.14);border-radius:14px;padding:14px 16px}
+.pairs small{display:block;font-size:13px;opacity:.85}
+.pairs b{font-size:17px}
+.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.status{font-size:15px;margin-top:12px;min-height:1.6em}
+.hint{font-size:14px;opacity:.85;margin-top:6px}
+footer{font-size:13px;opacity:.8;text-align:center}
+@media(max-width:760px){.intro,.result{grid-template-columns:minmax(0,1fr)}.intro .receipt{transform:none;max-width:400px;margin:0 auto}.result .receipt{max-width:420px;margin:0 auto;width:100%}}
+@media(prefers-reduced-motion:reduce){.track div{transition:none}.btn:hover{transform:none}}
+</style>
+
+<main class="band"><div class="wrap">
+  <section id="s-intro" class="intro">
+    <div>
+      <h1>2026 나의<br>연말 영수증</h1>
+      <p class="lead">질문 8개에 답하면 올 한 해 내가 무엇에 시간과 돈과 마음을 썼는지 영수증 한 장으로 뽑아 드려요.</p>
+      <button class="btn" id="start">영수증 뽑기 시작</button>
+      <p class="meta">1분이면 끝나요 · 가입 없음 · 결과는 캡처해서 스토리에 올려 보세요</p>
+    </div>
+    <div class="receipt" id="sample" aria-label="예시 영수증"></div>
+  </section>
+
+  <section id="s-quiz" class="quiz" hidden>
+    <div class="prog"><span id="p-n"></span><span>2026 연말 영수증</span></div>
+    <div class="track"><div id="p-bar"></div></div>
+    <p class="q" id="q"></p>
+    <div class="opts" id="opts"></div>
+    <button class="back" id="back">이전 질문으로</button>
+  </section>
+
+  <section id="s-result" class="result" hidden>
+    <div class="receipt" id="rc"></div>
+    <div>
+      <p class="kick">올해의 나는</p>
+      <h2 id="r-name"></h2>
+      <p class="desc" id="r-desc"></p>
+      <div class="pairs" id="r-pairs"></div>
+      <div class="acts"><button class="btn" id="copy">친구에게 보낼 결과 복사</button><button class="btn line" id="again">다시 하기</button></div>
+      <p class="status" id="status" role="status"></p>
+      <p class="hint">영수증을 캡처해서 인스타 스토리에 올리면 친구들도 해 볼 수 있어요.</p>
+    </div>
+  </section>
+</div></main>
+<footer class="band" style="padding-top:0">재미로 보는 테스트예요. 영수증의 금액과 숫자는 답변에 따라 만들어진 가상의 값이에요.</footer>
+
+<script>
+{
+const T={
+ god:{n:'갓생 루틴형',e:'계획표대로 사는 갓생러',d:'새해 계획을 진짜로 지킨 몇 안 되는 사람이에요. 아침 루틴, 운동, 기록까지 차곡차곡 쌓아 올렸어요. 2027년에는 가끔 계획 없는 하루도 선물해 주세요.',m:'쉬는 것도 루틴에 넣기'},
+ grow:{n:'레벨업 도전형',e:'경험치 폭발 중',d:'올해 새로운 걸 배우고 부딪히며 한 단계 성장했어요. 실패도 경험치로 바꾸는 타입이에요. 2027년에는 지금까지 쌓은 걸 세상에 보여 줄 차례예요.',m:'배운 걸 하나는 꼭 써먹기'},
+ surv:{n:'존버 생존형',e:'끝까지 버틴 사람',d:'쉽지 않은 한 해였지만 결국 여기까지 왔어요. 티 내지 않고 버틴 힘이 제일 대단한 거예요. 2027년에는 버티는 대신 누리는 일이 많아질 거예요.',m:'나에게 작은 상 주기'},
+ flex:{n:'플렉스 소비요정형',e:'통장은 텅, 마음은 꽉',d:'나를 행복하게 하는 데 돈을 아끼지 않았어요. 택배 알림이 올해의 행복 버튼이었죠. 2027년에는 즐거움은 그대로, 저축 습관 하나만 더해 봐요.',m:'장바구니 하루 묵혀 두기'},
+ home:{n:'집콕 힐링형',e:'이불 밖은 위험해',d:'집에서 나만의 속도로 충전한 한 해예요. 드라마와 배달 음식, 포근한 이불이 최고의 친구였어요. 2027년에는 한 달에 한 번 낯선 곳에 가 보면 새로운 재미를 찾을 거예요.',m:'한 달에 한 번 새로운 장소'},
+ insa:{n:'약속 부자 인싸형',e:'캘린더가 꽉 찬 사람',d:'올해 가장 많이 한 일은 사람 만나기예요. 단톡방 알림이 끊이지 않고, 모임의 분위기 메이커였어요. 2027년에는 나 혼자만의 시간도 약속처럼 챙겨 주세요.',m:'혼자만의 약속 잡기'}};
+const ORDER=['god','grow','surv','flex','home','insa'];
+const GOOD={god:'grow',grow:'god',surv:'insa',flex:'home',home:'flex',insa:'surv'},BAD={god:'home',grow:'surv',surv:'flex',flex:'god',home:'insa',insa:'grow'};
+const Q=[
+ {q:'올해 내 돈이 가장 많이 나간 곳은?',o:[['배달 음식','home','배달앱 VIP 등급','₩847,000'],['옷, 화장품, 쇼핑','flex','장바구니 털기','₩1,280,000'],['여행, 공연, 모임','insa','주말 나들이','₩990,000'],['운동, 강의, 자기계발','god','자기계발 결제','₩560,000']]},
+ {q:'올해 주말을 가장 많이 보낸 방법은?',o:[['이불 속 드라마 정주행','home','OTT 정주행','312시간'],['친구들과 약속','insa','주말 약속','48건'],['운동이나 산책','god','주말 걸음 수','41만 보'],['밀린 일 처리','surv','주말 출근(마음속)','52회']]},
+ {q:'올해 세운 새해 계획은?',o:[['끝까지 지켰다','god','새해 계획 달성','100%'],['딱 3일 갔다','surv','작심삼일','x 12회'],['계획 같은 건 안 세움','flex','계획 없는 자유','무제한'],['중간에 더 큰 목표로 바꿨다','grow','목표 업그레이드','+1 레벨']]},
+ {q:'올해 나를 가장 많이 웃게 한 것은?',o:[['단톡방 친구들','insa','단톡방 웃음','ㅋ x 9,999'],['반려동물이나 조카','home','귀여움 충전','365일'],['택배 도착 알림','flex','택배 도착','128상자'],['해냈을 때의 성취감','grow','성취감','3번 크게']]},
+ {q:'힘든 날 나는 주로?',o:[['맛있는 걸 사 먹는다','flex','위로 음식','₩24,000/회'],['일단 잔다','home','도피성 수면','14시간'],['누군가에게 털어놓는다','insa','하소연 통화','62분'],['그냥 묵묵히 버틴다','surv','참은 한숨','2,026번']]},
+ {q:'올해 휴대폰에서 가장 많이 연 앱은?',o:[['유튜브, 쇼츠','home','쇼츠 스크롤','8.4km'],['인스타그램, 카톡','insa','하트와 답장','3,650개'],['쇼핑 앱','flex','찜 목록','427개'],['메모, 캘린더, 공부 앱','grow','기록한 메모','281개']]},
+ {q:'올해의 나를 한 단어로 하면?',o:[['버텼다','surv','버틴 날','365일'],['성장했다','grow','성장 포인트','+2026 XP'],['즐겼다','insa','즐긴 순간','셀 수 없음'],['쉬었다','home','충전 완료','100%']]},
+ {q:'2027년에 가장 바라는 것은?',o:[['두둑한 통장','surv','2027 예약: 통장 잔고','적립 중'],['건강한 몸','god','2027 예약: 건강','예약 완료'],['새로운 도전','grow','2027 예약: 새 도전','예약 완료'],['좋은 사람들','insa','2027 예약: 좋은 인연','예약 완료']]}];
+const $=id=>document.getElementById(id);
+let ans=[],i=0;
+
+function seed(str){let h=7;for(const c of str)h=(h*31+c.charCodeAt(0))%2147483647;return h||1}
+function barcode(str){let s=seed(str),h='';for(let k=0;k<46;k++){s=s*16807%2147483647;const w=1+s%3;s=s*16807%2147483647;const g=1+s%2;h+=`<i style="width:${w}px;margin-right:${g}px"></i>`}return h}
+function score(a){const sc={};ORDER.forEach(k=>sc[k]=0);a.forEach((o,qi)=>sc[Q[qi].o[o][1]]++);return ORDER.reduce((b,k)=>sc[k]>sc[b]?k:b,ORDER[0])}
+function receipt(a,type,sample){
+  const no=String(seed(a.join('')+type)%900000+100000);
+  const rows=a.map((o,qi)=>{const x=Q[qi].o[o];return `<div class="row"><span>${x[2]}</span><span>${x[3]}</span></div>`}).join('');
+  return `<div class="rc-h">2026 연말 영수증</div><div class="rc-s">${sample?'예시 영수증':'올 한 해 이용해 주셔서 감사합니다'}</div><div class="dash"></div>
+  <div class="row sm"><span>영수증 번호</span><span>No.${no}</span></div><div class="row sm"><span>발행일</span><span>2026.12.31 23:59</span></div><div class="dash"></div>
+  ${rows}<div class="dash"></div>
+  <div class="total"><span>합계</span><b>${T[type].n}</b></div><div class="row sm"><span>${T[type].e}</span><span>1년분</span></div><div class="dash"></div>
+  <div class="row"><span>2027 추천 처방</span><span></span></div><div class="row sm"><span>${T[type].m}</span><span>x 1</span></div>
+  <div class="bars">${barcode(no)}</div><div class="center rc-s">*2026-${no}*</div><div class="center" style="margin-top:8px">새해 복 많이 받으세요</div>`}
+
+function show(id){['s-intro','s-quiz','s-result'].forEach(s=>$(s).hidden=s!==id);scrollTo(0,0)}
+function ask(){const q=Q[i];$('p-n').textContent=`${i+1} / ${Q.length}`;$('p-bar').style.width=`${i/Q.length*100}%`;$('q').textContent=q.q;
+  $('opts').innerHTML=q.o.map((o,k)=>`<button class="opt" data-k="${k}"><em>${'ABCD'[k]}</em><span>${o[0]}</span></button>`).join('');
+  $('back').hidden=i===0;const f=$('opts').querySelector('.opt');if(f&&i>0)f.focus()}
+let last='';
+function result(){const t=score(ans),x=T[t];$('p-bar').style.width='100%';
+  $('rc').innerHTML=receipt(ans,t,false);$('r-name').textContent=x.n;$('r-desc').textContent=x.d;
+  $('r-pairs').innerHTML=`<div><small>2027년에 잘 맞는 친구</small><b>${T[GOOD[t]].n}</b></div><div><small>부딪히기 쉬운 친구</small><b>${T[BAD[t]].n}</b></div>`;
+  last=`[2026 연말 영수증] 올해의 나는 "${x.n}" (${x.e})\n${ans.map((o,qi)=>`· ${Q[qi].o[o][2]} ${Q[qi].o[o][3]}`).join('\n')}\n너는 올해 어떤 영수증이야?`;
+  $('status').textContent='';show('s-result')}
+$('start').onclick=()=>{ans=[];i=0;ask();show('s-quiz')};
+$('opts').onclick=e=>{const b=e.target.closest('.opt');if(!b)return;ans[i]=+b.dataset.k;i++;if(i<Q.length)ask();else result()};
+$('back').onclick=()=>{if(i>0){i--;ans.length=i;ask()}};
+$('again').onclick=()=>{ans=[];i=0;ask();show('s-quiz')};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(last);$('status').textContent='복사했어요. 단톡방에 붙여 넣어 보세요.'}catch(e){$('status').textContent='이 화면에서는 복사가 막혀 있어요. 영수증을 캡처해 주세요.'}};
+$('sample').innerHTML=receipt([2,0,1,0,1,1,2,3],'insa',true);
+show('s-intro');
+}
+</script>
