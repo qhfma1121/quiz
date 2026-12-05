@@ -6,6 +6,23 @@ const INTERESTS = [
   '게임', '보드게임', '반려동물', '봉사', '글쓰기', '외국어', '춤',
 ];
 
+// 신분: 회사·학교 이름은 공개하지 않고, 신분과 직종(전공 계열)만 보여 줘요
+const STATUS = {
+  student: { l: '대학생', ic: '🎓', desc: '대학교·대학원에 다니고 있어요' },
+  worker: { l: '직장인', ic: '💼', desc: '회사·기관에 다니고 있어요' },
+  other: { l: '그 외', ic: '🌱', desc: '취업 준비, 프리랜서, 자영업 등' },
+};
+const JOB_FIELDS = [
+  'IT·개발', '디자인·예술', '마케팅·광고', '금융·회계', '의료·보건', '교육', '법률·공공',
+  '연구·과학', '제조·기술', '미디어·엔터', '서비스·요식', '스포츠·레저', '기타',
+];
+const MAJOR_FIELDS = ['인문', '사회', '경영·경제', '자연과학', '공학', '의약', '교육', '예체능', '기타'];
+// 개인 메일은 학교·회사 인증에 쓸 수 없어요
+const FREE_MAIL = [
+  'gmail.com', 'naver.com', 'daum.net', 'hanmail.net', 'kakao.com', 'nate.com', 'outlook.com', 'hotmail.com',
+  'live.com', 'icloud.com', 'me.com', 'yahoo.com', 'yahoo.co.kr', 'proton.me', 'protonmail.com',
+];
+
 const REGIONS = [
   '서울 강남구', '서울 마포구', '서울 성동구', '서울 송파구', '서울 종로구', '서울 영등포구',
   '경기 성남시', '경기 수원시', '경기 고양시', '인천 연수구',
@@ -48,11 +65,22 @@ const PROFILES = [
     bio: '퇴근 후 게임 한 판, 주말엔 새로운 요리 도전. 같이 협동 게임 하실 분 환영해요.',
     prompt: { q: '자신 있는 요리', a: '토마토 스튜 (진짜 맛있어요)' },
     replies: ['오 반가워요! 무슨 게임 하세요? 🎮', '저 요즘 협동 게임 같이 할 사람 찾고 있었어요 ㅋㅋ', '좋아요! 주말에 한 판 해요'] },
-  { id: 'p8', name: '채원', age: 24, gender: 'F', region: '대전 유성구', dist: 140, job: '대학원생', height: 161,
+  { id: 'p8', name: '채원', age: 24, gender: 'F', region: '대전 유성구', dist: 140, job: '생명과학 석사과정', height: 161,
     interests: ['춤', '콘서트', '음악', '카페투어'], emoji: '🎧', hue: 300, likesYou: false,
     bio: '공연 보러 서울 자주 올라가요. 좋아하는 노래 공유해요!',
     prompt: { q: '요즘 플레이리스트 1번', a: '비 오는 날 듣는 재즈' },
     replies: ['안녕하세요~'] },
+
+  { id: 'p9', name: '수아', age: 22, gender: 'F', region: '서울 성동구', dist: 6, job: '경영학과 3학년', height: 163,
+    interests: ['카페투어', '여행', '콘서트', '베이킹'], emoji: '🎒', hue: 50, likesYou: true,
+    bio: '시험 끝나면 무조건 여행 가는 사람이에요. 디저트 맛집 리스트가 엄청 길어요!',
+    prompt: { q: '요즘 빠져 있는 것', a: '휘낭시에 굽기' },
+    replies: ['안녕하세요! 반가워요 😆', '혹시 학생이세요? 저는 요즘 기말고사 기간이라 정신없어요 ㅠㅠ', '시험 끝나면 카페 투어 가요!'] },
+  { id: 'p10', name: '나연', age: 27, gender: 'F', region: '서울 영등포구', dist: 7, job: '공무원 시험 준비 중', height: 159,
+    interests: ['독서', '요가', '드라마', '커피'], emoji: '📝', hue: 160, likesYou: true,
+    bio: '내년 합격을 목표로 열심히 달리는 중이에요. 쉬는 날엔 요가하고 드라마 한 편이요.',
+    prompt: { q: '나를 웃게 하는 것', a: '스터디 끝나고 먹는 떡볶이' },
+    replies: ['안녕하세요 :) 반가워요', '요즘 공부하느라 바쁘지만 대화는 천천히 할게요!', '응원해 주셔서 고마워요 ㅎㅎ'] },
 
   { id: 'm1', name: '도윤', age: 29, gender: 'M', region: '서울 마포구', dist: 2, job: '백엔드 개발자', height: 178,
     interests: ['커피', '자전거', '영화', '사진'], emoji: '🚲', hue: 210, likesYou: true,
@@ -74,7 +102,7 @@ const PROFILES = [
     bio: '진돗개 백구와 산책하는 게 일상이에요. 듬직하다는 말 자주 들어요.',
     prompt: { q: '나를 한 단어로', a: '든든함' },
     replies: ['안녕하세요, 반가워요!', '반려동물 좋아하세요? 백구 사진 보여드리고 싶네요 ㅎㅎ', '다음에 같이 산책해요 🐕'] },
-  { id: 'm5', name: '시우', age: 26, gender: 'M', region: '서울 종로구', dist: 4, job: '일러스트레이터', height: 172,
+  { id: 'm5', name: '시우', age: 26, gender: 'M', region: '서울 종로구', dist: 4, job: '프리랜서 일러스트레이터', height: 172,
     interests: ['전시회', '독서', '글쓰기', '카페투어'], emoji: '✏️', hue: 280, likesYou: true,
     bio: '작은 동네 서점과 조용한 카페를 좋아해요. 그림 그려 드릴 수 있어요!',
     prompt: { q: '최근 감동받은 것', a: '서촌 작은 갤러리의 판화전' },
@@ -84,16 +112,26 @@ const PROFILES = [
     bio: '비행기 고치는 사람이에요. 비행기 얘기 시작하면 멈추지 않으니 주의!',
     prompt: { q: '내 숨은 재능', a: '종이비행기 멀리 날리기' },
     replies: ['안녕하세요!'] },
-  { id: 'm7', name: '건우', age: 28, gender: 'M', region: '서울 영등포구', dist: 7, job: '음악 프로듀서', height: 180,
+  { id: 'm7', name: '건우', age: 28, gender: 'M', region: '서울 영등포구', dist: 7, job: '프리랜서 음악 프로듀서', height: 180,
     interests: ['음악', '콘서트', '와인', '보드게임'], emoji: '🎹', hue: 320, likesYou: true,
     bio: '작업실에서 곡 쓰고 있어요. 좋아하는 노래로 그 사람을 알 수 있다고 생각해요.',
     prompt: { q: '요즘 플레이리스트 1번', a: '오래된 시티팝' },
     replies: ['반가워요 🎶', '요즘 자주 듣는 노래 있어요?', '오 취향 좋네요! 저도 플레이리스트 하나 보내 드릴게요'] },
-  { id: 'm8', name: '지훈', age: 32, gender: 'M', region: '제주 제주시', dist: 450, job: '서핑 강사', height: 179,
+  { id: 'm8', name: '지훈', age: 32, gender: 'M', region: '제주 제주시', dist: 450, job: '서핑숍 운영', height: 179,
     interests: ['수영', '캠핑', '요가', '사진'], emoji: '🏄', hue: 175, likesYou: true,
     bio: '제주에서 서핑 가르쳐요. 파도 없는 날엔 오름에 올라요.',
     prompt: { q: '완벽한 주말', a: '아침 서핑 → 낮잠 → 노을 캠핑' },
     replies: ['안녕하세요! 제주에서 인사드려요 🌊', '서핑 해 보셨어요? 오시면 알려 드릴게요'] },
+  { id: 'm9', name: '은호', age: 23, gender: 'M', region: '서울 성동구', dist: 5, job: '컴퓨터공학과 4학년', height: 176,
+    interests: ['게임', '보드게임', '러닝', '영화'], emoji: '💻', hue: 250, likesYou: true,
+    bio: '졸업 작품 만드는 중이에요. 보드게임 카페 가면 설명서 읽어 주는 담당이에요.',
+    prompt: { q: '내 숨은 재능', a: '처음 하는 보드게임도 첫판에 이기기' },
+    replies: ['반가워요! 😄', '혹시 보드게임 좋아하세요?', '좋아요, 시험 끝나고 한 판 해요!'] },
+  { id: 'm10', name: '재윤', age: 21, gender: 'M', region: '경기 고양시', dist: 16, job: '실용음악과 2학년', height: 174,
+    interests: ['음악', '콘서트', '춤', '사진'], emoji: '🎸', hue: 0, likesYou: false,
+    bio: '기타 치고 노래 만드는 학생이에요. 버스킹 하러 자주 나가요.',
+    prompt: { q: '요즘 플레이리스트 1번', a: '제가 만든 데모곡 (비밀)' },
+    replies: ['안녕하세요!'] },
 ];
 
 const GENERIC_REPLIES = [
@@ -102,3 +140,20 @@ const GENERIC_REPLIES = [
   '저도 비슷한 생각이에요!',
   '좋아요, 천천히 알아가요 :)',
 ];
+
+// 신분 · 직종(전공 계열) · 인증 여부 · (비공개) 소속 메일 도메인
+// orgDomain은 화면에 보이지 않고 '같은 회사·학교 사람 안 보이기'에만 쓰여요
+const PROFILE_META = {
+  p1: ['worker', '디자인·예술', true, 'hanbit-tech.co.kr'], p2: ['worker', '마케팅·광고', true], p3: ['worker', '의료·보건', true],
+  p4: ['worker', '법률·공공', false], p5: ['worker', '서비스·요식', false], p6: ['worker', '교육', true],
+  p7: ['worker', '연구·과학', true], p8: ['student', '자연과학', true, 'hankook.ac.kr'], p9: ['student', '경영·경제', true, 'hankook.ac.kr'],
+  p10: ['other', '법률·공공', false],
+  m1: ['worker', 'IT·개발', true, 'hanbit-tech.co.kr'], m2: ['worker', '금융·회계', true], m3: ['worker', '서비스·요식', false],
+  m4: ['worker', '법률·공공', true], m5: ['other', '디자인·예술', false], m6: ['worker', '제조·기술', true],
+  m7: ['other', '미디어·엔터', false], m8: ['other', '스포츠·레저', false], m9: ['student', '공학', true, 'hankook.ac.kr'],
+  m10: ['student', '예체능', false],
+};
+PROFILES.forEach(p => {
+  const [status, field, verified, orgDomain] = PROFILE_META[p.id];
+  Object.assign(p, { status, field, verified, orgDomain: orgDomain || null });
+});

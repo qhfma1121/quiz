@@ -398,3 +398,26 @@ select.small { min-height: 40px; width: auto; padding: 6px 10px; }
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 .btn.pending { opacity: .55; }
+
+/* ---------- 신분·인증 배지 ---------- */
+.badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.badges.center { justify-content: center; margin: 10px 0 0; }
+.pill { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,.22); backdrop-filter: blur(6px); font-weight: 700; white-space: nowrap; }
+.pill.ok { background: #fff; color: #17734c; }
+.badges.light .pill { background: var(--surface-2); color: var(--text); backdrop-filter: none; }
+.badges.light .pill.ok { background: color-mix(in srgb, var(--like) 16%, var(--surface)); color: var(--like); }
+.vcheck { display: inline-grid; place-items: center; width: 1.1em; height: 1.1em; border-radius: 50%; background: var(--like); color: #fff; font-size: .62em; vertical-align: .18em; margin-left: 4px; font-weight: 900; }
+.verify-box { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); }
+.verify-box.ok { background: color-mix(in srgb, var(--like) 12%, var(--surface)); }
+.verify-box .vb-ic { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); flex: none; font-size: 18px; }
+.verify-box.ok .vb-ic { background: var(--like); color: #fff; font-weight: 900; }
+.sub { font-size: 13px; color: var(--muted); }
+.why { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 10px; color: var(--muted); font-size: 15px; }
+.why strong { color: var(--text); }
+.why li { padding-left: 22px; position: relative; }
+.why li::before { content: "✓"; position: absolute; left: 0; color: var(--like); font-weight: 900; }
+.seg-4 label { font-size: 15px; }
+.filter-pill { border: 1.5px solid var(--primary); background: var(--primary-soft); color: var(--primary); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; cursor: pointer; max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.switch input:disabled { cursor: not-allowed; }
+.switch input:disabled + span { opacity: .4; }
+.notice strong { color: var(--text); }

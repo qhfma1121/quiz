@@ -1,5 +1,5 @@
 // 오프라인에서도 열리도록 정적 파일을 캐시해요. 파일을 바꾸면 VERSION을 올려 주세요.
-const VERSION = 'seollem-v1';
+const VERSION = 'seollem-v2';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'data.js', 'icon.svg', 'manifest.webmanifest'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {

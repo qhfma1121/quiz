@@ -14,7 +14,7 @@ function defaultState() {
     messages: {},        // id -> [{ from: 'me'|'them', text, at }]
     blocked: [],
     reports: [],
-    filters: { ageMin: 19, ageMax: 45, maxDist: 100 },
+    filters: { ageMin: 19, ageMax: 45, maxDist: 100, status: 'all', verifiedOnly: false },
     settings: { notify: true, theme: 'system' },
     lastPass: null,
     tipClosed: false,
@@ -25,7 +25,12 @@ function load() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw) return null;
-    return Object.assign(defaultState(), JSON.parse(raw));
+    const s = Object.assign(defaultState(), JSON.parse(raw));
+    s.filters = Object.assign(defaultState().filters, s.filters);
+    // 신분 기능이 생기기 전에 가입한 사람
+    if (s.user && !s.user.status) Object.assign(s.user, { status: 'worker', field: '기타', verified: null, avoidKnown: true });
+    if (s.draft && !('status' in s.draft)) Object.assign(s.draft, { status: '', field: '', verified: null, avoidKnown: true });
+    return s;
   } catch { return null; }
 }
 let state = load() || defaultState();
@@ -79,6 +84,24 @@ function josa(word, pair) {
   if (c < 0xac00 || c > 0xd7a3) return word + a;
   return word + ((c - 0xac00) % 28 ? a : b);
 }
+function fieldLabel(st) { return st === 'student' ? '전공 계열' : st === 'worker' ? '직종' : '활동 분야'; }
+function fieldOptions(st) { return st === 'student' ? MAJOR_FIELDS : JOB_FIELDS; }
+function jobLabel(st) {
+  if (st === 'student') return { l: '학과·학년', ph: '예: 경영학과 3학년' };
+  if (st === 'worker') return { l: '직업', ph: '예: 백엔드 개발자, 간호사' };
+  return { l: '지금 하는 일', ph: '예: 프리랜서 디자이너, 취업 준비 중' };
+}
+function verifiedLabel(st) { return st === 'student' ? '대학생 인증' : '직장인 인증'; }
+// 신분·인증·직종 배지 (회사·학교 이름은 보여 주지 않아요)
+function badges(p, cls = '') {
+  const st = STATUS[p.status];
+  if (!st) return '';
+  return `<div class="badges ${cls}">
+    ${p.verified ? `<span class="pill ok" title="학교·회사 메일로 인증했어요">✓ ${verifiedLabel(p.status)}</span>`
+      : p.status !== 'other' ? `<span class="pill">${st.ic} ${st.l}</span>` : ''}
+    <span class="pill">${esc(p.field)}</span></div>`;
+}
+const vcheck = p => (p.verified ? ' <span class="vcheck" title="인증된 사용자" aria-label="인증됨">✓</span>' : '');
 function genderLabel(g) { return { M: '남성', F: '여성', X: '기타' }[g] || ''; }
 
 /* ---------------- 토스트 ---------------- */
@@ -238,12 +261,12 @@ function renderLanding() {
             <a class="btn btn-primary" href="#/${started ? 'discover' : 'signup'}">${started ? '이어서 둘러보기' : '무료로 시작하기'}</a>
             <a class="btn btn-ghost" href="#how">어떻게 만나나요?</a>
           </div>
-          <p class="hero-note">만 19세 이상 · 가입 1분 · 체험판은 예시 프로필로 동작해요</p>
+          <p class="hero-note">만 19세 이상 · 대학생·직장인 인증 · 체험판은 예시 프로필로 동작해요</p>
         </div>
         <div class="phone" aria-hidden="true">
           <div class="mini-card" style="${avatarStyle(p1)}">
             <div class="face">${p1.emoji}</div>
-            <div class="cap"><strong style="font-size:20px">${p1.name} ${p1.age}</strong><br><small>${p1.region} · 공통 관심사 2개</small></div>
+            <div class="cap"><span class="pill ok" style="font-size:11px">✓ 직장인 인증</span><br><strong style="font-size:20px">${p1.name} ${p1.age}</strong><br><small>${p1.region} · 공통 관심사 2개</small></div>
           </div>
           <div class="mini-actions"><span>✕</span><span style="color:var(--primary)">♥</span></div>
         </div>
@@ -255,6 +278,15 @@ function renderLanding() {
           <div class="feature"><span class="step-no">1</span><h3>나를 소개해요</h3><p>관심사와 짧은 소개만 쓰면 돼요. 사진은 나중에 올려도 괜찮아요.</p></div>
           <div class="feature"><span class="step-no">2</span><h3>마음에 들면 좋아요</h3><p>오른쪽으로 넘기면 좋아요, 왼쪽은 패스. 실수로 넘겨도 되돌릴 수 있어요.</p></div>
           <div class="feature"><span class="step-no">3</span><h3>서로 좋아요면 대화</h3><p>공통 관심사로 첫 마디를 추천해 드려서 어색하지 않아요.</p></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2>대학생도, 직장인도 믿고 만나요</h2>
+        <div class="grid-3">
+          <div class="feature"><div class="ic" aria-hidden="true">🎓</div><h3>학교·회사 메일 인증</h3><p>학교·회사 메일로 인증하면 ✓ 배지가 붙어요. '인증된 사람만 보기'로 골라 볼 수도 있어요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">🙈</div><h3>아는 사람은 안 보이게</h3><p>같은 회사·학교 사람과는 서로 추천되지 않게 할 수 있어요. 동료와 마주칠 걱정 없어요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">🔒</div><h3>소속은 비공개</h3><p>회사·학교 이름은 공개하지 않아요. 대학생·직장인 여부와 직종(전공 계열)만 보여요.</p></div>
         </div>
       </section>
 
@@ -274,6 +306,8 @@ function renderLanding() {
           <details><summary>상대가 나를 좋아요 했는지 알 수 있나요?</summary><p>서로 좋아요를 눌렀을 때만 알 수 있어요. 한쪽만 좋아요를 누른 경우에는 상대에게 알려지지 않아요.</p></details>
           <details><summary>실수로 패스했어요.</summary><p>둘러보기 화면의 '되돌리기' 버튼으로 바로 직전에 패스한 사람을 다시 볼 수 있어요.</p></details>
           <details><summary>불쾌한 메시지를 받았어요.</summary><p>대화창 오른쪽 위 메뉴(⋯)에서 신고하면 그 사람은 자동으로 차단돼요. 운영팀이 내용을 확인해 조치해요.</p></details>
+          <details><summary>회사나 학교 이름이 공개되나요?</summary><p>아니요. 인증할 때만 메일을 확인하고, 다른 사람에게는 '대학생 인증', '직장인 인증' 배지와 직종(전공 계열)만 보여요. 메일 주소도 인증 후에 지워요.</p></details>
+          <details><summary>인증을 꼭 해야 하나요?</summary><p>아니요, 선택이에요. 다만 인증하면 '인증된 사람만 보기'를 켠 분에게도 보이고, 같은 회사·학교 사람을 피하는 기능을 쓸 수 있어요. 프리랜서·자영업·취업 준비 중인 분은 정식 버전에서 다른 방법으로 인증할 수 있어요.</p></details>
           <details><summary>내 정보는 어디에 저장되나요?</summary><p>지금 체험판은 입력한 모든 정보가 이 기기의 브라우저에만 저장되고 어디에도 전송되지 않아요. 설정에서 언제든 모두 지울 수 있어요.</p></details>
         </div>
       </section>
@@ -305,7 +339,7 @@ function renderDoc(kind) {
       <h3>2. 금지 행위</h3><p>타인 사칭, 금전 요구, 음란물·혐오 표현, 상업적 홍보, 미성년자 관련 행위는 금지되며 위반 시 이용이 정지돼요.</p>
       <h3>3. 신고와 조치</h3><p>신고된 내용은 운영팀이 확인하며, 사안에 따라 경고·정지·영구 이용 제한을 할 수 있어요.</p>
       <h3>4. 만남에 대한 책임</h3><p>오프라인 만남은 공개된 장소에서, 주변에 일정을 알린 뒤 진행해 주세요.</p>` : `
-      <h3>1. 수집하는 정보</h3><p>닉네임, 생년월일, 성별, 지역(시·구), 직업, 키(선택), 관심사, 소개글, 사진(선택), 대화 내용.</p>
+      <h3>1. 수집하는 정보</h3><p>닉네임, 생년월일, 성별, 지역(시·구), 신분(대학생·직장인·그 외), 직종 또는 전공 계열, 직업, 키(선택), 관심사, 소개글, 사진(선택), 대화 내용. 학교·회사 메일은 인증에만 쓰고 인증 후 즉시 지우며, 메일 도메인과 인증 시각만 보관해요.</p>
       <h3>2. 저장 위치</h3><p>체험판에서는 모든 정보가 이 기기의 브라우저 저장소에만 보관되며 서버로 전송되지 않아요.</p>
       <h3>3. 삭제</h3><p>설정 → '모든 데이터 삭제'를 누르면 즉시 지워져요.</p>
       <h3>4. 위치 정보</h3><p>정확한 위치(GPS)는 수집하지 않아요.</p>`}
@@ -318,10 +352,10 @@ function renderNotFound() {
 }
 
 /* ================= 가입 ================= */
-const STEPS = ['agree', 'basic', 'more', 'interests', 'intro'];
+const STEPS = ['agree', 'basic', 'more', 'verify', 'interests', 'intro'];
 let obStep = 0;
 function draft() {
-  if (!state.draft) state.draft = { agree: {}, nickname: '', birth: '', gender: '', interestedIn: '', region: '', job: '', height: '', interests: [], bio: '', photos: [] };
+  if (!state.draft) state.draft = { agree: {}, nickname: '', birth: '', gender: '', interestedIn: '', region: '', status: '', field: '', job: '', height: '', verified: null, avoidKnown: true, interests: [], bio: '', photos: [] };
   return state.draft;
 }
 function stepError(step, d) {
@@ -342,8 +376,10 @@ function stepError(step, d) {
       return '';
     }
     case 'more':
-      if (!d.region) return '지역을 선택해 주세요.';
-      if (!d.job.trim()) return '직업을 입력해 주세요. (예: 회사원, 학생)';
+      if (!d.status) return '지금 무엇을 하고 있는지 골라 주세요.';
+      if (!d.field) return `${josa(fieldLabel(d.status), '을/를')} 선택해 주세요.`;
+      if (!d.job.trim()) return `${josa(jobLabel(d.status).l, '을/를')} 입력해 주세요. (${jobLabel(d.status).ph})`;
+      if (!d.region) return '사는 지역을 선택해 주세요.';
       if (d.height !== '' && (+d.height < 120 || +d.height > 230)) return '키는 120~230cm 사이로 입력해 주세요.';
       return '';
     case 'interests':
@@ -381,10 +417,28 @@ function renderSignup() {
         ${[['F', '여성'], ['M', '남성'], ['A', '모두']].map(([v, l]) => `<input type="radio" name="i" id="i-${v}" value="${v}" ${d.interestedIn === v ? 'checked' : ''}><label for="i-${v}">${l}</label>`).join('')}
       </div></div>`;
   } else if (step === 'more') {
-    body = `<h2>조금 더 알려 주세요</h2><p class="lead">가까운 사람을 먼저 소개하는 데 써요.</p>
+    const jl = jobLabel(d.status);
+    body = `<h2>지금 무엇을 하고 계세요?</h2><p class="lead">비슷한 사람을 찾는 데 써요. 회사·학교 이름은 묻지 않아요.</p>
+      <div class="field" role="radiogroup" aria-labelledby="lb-st"><span class="label" id="lb-st">신분</span><div class="seg">
+        ${Object.entries(STATUS).map(([v, st]) => `<input type="radio" name="st" id="st-${v}" value="${v}" ${d.status === v ? 'checked' : ''}><label for="st-${v}">${st.ic} ${st.l}</label>`).join('')}
+      </div><div class="hint">${d.status ? STATUS[d.status].desc : '대학원생은 대학생을, 취업 준비·프리랜서·자영업은 \'그 외\'를 골라 주세요.'}</div></div>
+      ${d.status ? `
+      <div class="field"><label for="f-field">${fieldLabel(d.status)}</label><select class="input" id="f-field"><option value="">선택해 주세요</option>${fieldOptions(d.status).map(o => `<option ${d.field === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
+      <div class="field"><label for="f-job">${jl.l}</label><input class="input" id="f-job" maxlength="20" placeholder="${jl.ph}" value="${esc(d.job)}"><div class="hint">프로필에 이대로 보여요.</div></div>` : ''}
       <div class="field"><label for="f-region">사는 지역</label><select class="input" id="f-region"><option value="">선택해 주세요</option>${REGIONS.map(r => `<option ${d.region === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
-      <div class="field"><label for="f-job">직업</label><input class="input" id="f-job" maxlength="20" placeholder="예: 회사원, 디자이너, 학생" value="${esc(d.job)}"></div>
       <div class="field"><label for="f-height">키 <span class="opt">(선택)</span></label><input class="input" id="f-height" type="number" inputmode="numeric" min="120" max="230" placeholder="cm" value="${esc(d.height)}"></div>`;
+  } else if (step === 'verify') {
+    const kind = d.status === 'student' ? '학교' : '회사';
+    body = d.status === 'other'
+      ? `<h2>인증은 나중에 해도 돼요</h2><p class="lead">인증하지 않아도 모든 기능을 쓸 수 있어요.</p><div class="card-box">${verifyBox(null, 'other')}</div>`
+      : `<h2>${kind} 메일로<br>인증해 보세요 <span class="opt" style="font-size:16px">(선택)</span></h2>
+        <p class="lead">인증하면 프로필에 <strong style="color:var(--text)">✓ ${verifiedLabel(d.status)}</strong> 배지가 붙어요.</p>
+        <div class="card-box">${verifyBox(d.verified, d.status)}${d.verified ? `<div style="margin-top:6px">${avoidRow('avoid', d)}</div>` : ''}</div>
+        <ul class="why">
+          <li><strong>믿을 수 있어요</strong> — 인증한 사람만 보고 싶어 하는 분에게도 보여요.</li>
+          <li><strong>소속은 비공개</strong> — ${kind} 이름은 공개되지 않고 ${fieldLabel(d.status)}만 보여요.</li>
+          <li><strong>아는 사람은 피해서</strong> — 같은 ${kind} 사람과는 서로 안 보이게 할 수 있어요.</li>
+        </ul>`;
   } else if (step === 'interests') {
     body = `<h2>무엇을 좋아하세요?</h2><p class="lead">3~10개를 골라 주세요. 겹치는 관심사가 많은 사람을 먼저 보여 드려요.</p>
       <div class="chip-count" id="chip-count" aria-live="polite">${d.interests.length}/10개 선택</div>
@@ -395,6 +449,7 @@ function renderSignup() {
       <div class="field"><label for="f-bio">자기소개</label><textarea class="input" id="f-bio" maxlength="300" placeholder="예: 주말엔 한강에서 자전거를 타요. 맛있는 걸 함께 먹으며 수다 떠는 걸 좋아해요.">${esc(d.bio)}</textarea><div class="counter"><span id="bio-n">${d.bio.length}</span>/300</div></div>`;
   }
   const last = obStep === STEPS.length - 1;
+  const skipVerify = step === 'verify' && d.status !== 'other' && !d.verified;
   $app.innerHTML = `<div class="app"><div class="ob">
     <div class="ob-head">
       <button class="icon-btn" type="button" id="ob-back" aria-label="${obStep === 0 ? '홈으로' : '이전 단계'}">←</button>
@@ -404,7 +459,8 @@ function renderSignup() {
     <main class="ob-body">${body}</main>
     <div class="ob-foot">
       <div class="error" id="ob-err" role="alert"></div>
-      <button class="btn btn-primary btn-block" id="ob-next" type="button" style="margin-top:8px">${last ? '가입 완료하고 둘러보기' : '다음'}</button>
+      ${skipVerify ? `<button class="btn btn-ghost btn-block" id="ob-next" type="button" style="margin-top:8px">건너뛰고 나중에 할게요</button>`
+        : `<button class="btn btn-primary btn-block" id="ob-next" type="button" style="margin-top:8px">${last ? '가입 완료하고 둘러보기' : '다음'}</button>`}
     </div>
   </div></div>`;
   bindSignup(step, d);
@@ -489,10 +545,23 @@ function bindSignup(step, d) {
     $app.querySelectorAll('input[name=i]').forEach(r => r.onchange = () => { d.interestedIn = r.value; refresh(); });
     if (!d.nickname) nick.focus();
   } else if (step === 'more') {
-    const r = $app.querySelector('#f-region'), j = $app.querySelector('#f-job'), h = $app.querySelector('#f-height');
+    $app.querySelectorAll('input[name=st]').forEach(r => r.onchange = () => {
+      if (d.status !== r.value) d.verified = null; // 신분이 바뀌면 인증도 다시
+      d.status = r.value;
+      if (!fieldOptions(d.status).includes(d.field)) d.field = '';
+      save(); renderSignup();
+      const f = $app.querySelector('#f-field'); f && f.focus();
+    });
+    const r = $app.querySelector('#f-region'), f = $app.querySelector('#f-field'), j = $app.querySelector('#f-job'), h = $app.querySelector('#f-height');
     r.onchange = () => { d.region = r.value; refresh(); };
-    j.oninput = () => { d.job = j.value; refresh(); };
+    if (f) f.onchange = () => { d.field = f.value; refresh(); };
+    if (j) j.oninput = () => { d.job = j.value; refresh(); };
     h.oninput = () => { d.height = h.value; refresh(); };
+  } else if (step === 'verify') {
+    const b = $app.querySelector('#do-verify');
+    if (b) b.onclick = () => openVerifySheet(d.status, v => { d.verified = v; d.avoidKnown = true; save(); renderSignup(); });
+    const av = $app.querySelector('#avoid');
+    if (av) av.onchange = () => { d.avoidKnown = av.checked; save(); };
   } else if (step === 'interests') {
     const count = $app.querySelector('#chip-count');
     $app.querySelectorAll('.chip').forEach(c => c.onclick = () => {
@@ -514,7 +583,8 @@ function finishSignup() {
   const d = state.draft;
   state.user = {
     name: d.nickname.trim(), birth: d.birth, age: calcAge(d.birth), gender: d.gender, interestedIn: d.interestedIn,
-    region: d.region, job: d.job.trim(), height: d.height ? +d.height : null, interests: d.interests,
+    region: d.region, status: d.status, field: d.field, verified: d.verified, avoidKnown: d.avoidKnown,
+    job: d.job.trim(), height: d.height ? +d.height : null, interests: d.interests,
     bio: d.bio.trim(), photos: d.photos, marketing: !!d.agree.marketing, joinedAt: Date.now(),
   };
   state.draft = null;
@@ -524,14 +594,103 @@ function finishSignup() {
   setTimeout(() => toast(`${state.user.name}님, 환영해요! 마음에 드는 분께 좋아요를 눌러 보세요.`), 300);
 }
 
+/* ================= 학교·회사 메일 인증 ================= */
+function emailError(email, status) {
+  const m = /^[^\s@]+@([a-z0-9-]+(\.[a-z0-9-]+)+)$/i.exec(email.trim());
+  const kind = status === 'student' ? '학교' : '회사';
+  if (!m) return '메일 주소 형식을 확인해 주세요. (예: name@' + (status === 'student' ? 'school.ac.kr' : 'company.co.kr') + ')';
+  const dom = m[1].toLowerCase();
+  if (FREE_MAIL.includes(dom)) return `개인 메일(네이버·지메일 등)로는 인증할 수 없어요. ${kind} 메일을 입력해 주세요.`;
+  const school = /\.(ac\.kr|edu)$/.test(dom) || /\.edu\.[a-z]{2}$/.test(dom);
+  if (status === 'student' && !school) return '학교 메일(ac.kr이나 edu로 끝나는 주소)을 입력해 주세요. 학교 메일이 없다면 정식 버전에서 학생증으로 인증할 수 있어요.';
+  if (status === 'worker' && school) return '학교 메일이에요. 학생이라면 신분을 대학생으로 바꿔 주세요. (교직원은 정식 버전에서 재직증명서로 인증할 수 있어요)';
+  return '';
+}
+function verifyBox(v, status) {
+  if (status === 'other') return `<p class="sub" style="margin:4px 0 0">프리랜서·자영업·취업 준비 중인 분은 정식 버전에서 사업자등록증이나 포트폴리오로 인증할 수 있어요. 인증하지 않아도 모든 기능을 쓸 수 있어요.</p>`;
+  if (v) return `<div class="verify-box ok"><span class="vb-ic" aria-hidden="true">✓</span><div><strong>${verifiedLabel(status)} 완료</strong><div class="sub">${esc(v.domain)} · 메일 주소는 저장하지 않았어요</div></div></div>`;
+  return `<div class="verify-box"><span class="vb-ic" aria-hidden="true">✉️</span><div><strong>아직 인증하지 않았어요</strong><div class="sub">${status === 'student' ? 'ac.kr·edu로 끝나는 학교 메일' : '회사 메일(개인 메일 제외)'}로 1분이면 끝나요</div></div></div>
+    <button class="btn btn-primary btn-block" type="button" id="do-verify" style="margin-top:10px">${status === 'student' ? '학교' : '회사'} 메일로 인증하기</button>`;
+}
+function openVerifySheet(status, onDone) {
+  const kind = status === 'student' ? '학교' : '회사';
+  let code = '', domain = '', tries = 0;
+  const s = openSheet(`<h2>${kind} 메일 인증</h2><div id="vf"></div>`, { label: `${kind} 메일 인증` });
+  const box = s.querySelector('#vf');
+  const step1 = () => {
+    box.innerHTML = `<p class="sub" style="margin-top:-4px">입력한 메일로 인증번호를 보내요. 인증이 끝나면 메일 주소는 지우고 '인증됨' 표시와 도메인만 남겨요. ${kind} 이름은 다른 사람에게 보이지 않아요.</p>
+      <div class="field"><label for="vf-email">${kind} 메일</label><input class="input" id="vf-email" type="email" inputmode="email" autocomplete="email" placeholder="${status === 'student' ? 'name@school.ac.kr' : 'name@company.co.kr'}"><div class="error" id="vf-err" role="alert"></div></div>
+      <p class="notice">체험판 안내: 예시 회사 <strong>hanbit-tech.co.kr</strong>나 예시 학교 <strong>hankook.ac.kr</strong> 메일로 인증하면 '같은 회사·학교 사람 안 보이기'가 어떻게 동작하는지 볼 수 있어요.</p>
+      <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="vf-cancel">취소</button><button class="btn btn-primary" type="button" id="vf-send">인증번호 받기</button></div>`;
+    const em = box.querySelector('#vf-email'), err = box.querySelector('#vf-err');
+    em.focus();
+    em.oninput = () => { err.textContent = ''; em.removeAttribute('aria-invalid'); };
+    box.querySelector('#vf-cancel').onclick = closeSheet;
+    const send = () => {
+      const e = emailError(em.value, status);
+      if (e) { err.textContent = e; em.setAttribute('aria-invalid', 'true'); em.focus(); return; }
+      domain = em.value.trim().split('@')[1].toLowerCase();
+      code = String(Math.floor(100000 + Math.random() * 900000));
+      tries = 0;
+      step2(em.value.trim());
+    };
+    box.querySelector('#vf-send').onclick = send;
+    em.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); } };
+  };
+  const step2 = email => {
+    box.innerHTML = `<p class="sub" style="margin-top:-4px"><strong style="color:var(--text)">${esc(email)}</strong>(으)로 인증번호 6자리를 보냈어요.</p>
+      <p class="notice">체험판이라 실제 메일은 보내지 않아요. 인증번호: <strong id="vf-demo" style="color:var(--text);letter-spacing:2px">${code}</strong></p>
+      <div class="field" style="margin-top:14px"><label for="vf-code">인증번호</label><input class="input" id="vf-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6자리 숫자"><div class="error" id="vf-err" role="alert"></div></div>
+      <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="vf-back">메일 다시 입력</button><button class="btn btn-primary" type="button" id="vf-ok">인증 완료</button></div>`;
+    const c = box.querySelector('#vf-code'), err = box.querySelector('#vf-err');
+    c.focus();
+    c.oninput = () => { c.value = c.value.replace(/\D/g, ''); err.textContent = ''; };
+    box.querySelector('#vf-back').onclick = step1;
+    const ok = () => {
+      if (c.disabled) return;
+      if (c.value === code) {
+        closeSheet();
+        onDone({ type: status, domain, at: Date.now() });
+        toast(`${verifiedLabel(status)}이 끝났어요! 프로필에 ✓ 배지가 붙었어요.`);
+        return;
+      }
+      tries++;
+      if (tries >= 5) { err.textContent = '5번 틀렸어요. 메일을 다시 입력해서 새 인증번호를 받아 주세요.'; c.disabled = true; return; }
+      err.textContent = c.value.length < 6 ? '인증번호 6자리를 입력해 주세요.' : `인증번호가 맞지 않아요. (${tries}/5)`;
+      c.select();
+    };
+    box.querySelector('#vf-ok').onclick = ok;
+    c.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } };
+  };
+  step1();
+}
+function avoidRow(id, u) {
+  return `<div class="row-item"><div><label for="${id}">같은 회사·학교 사람은 서로 안 보이기</label>
+    <div class="sub">${u.verified ? `${esc(u.verified.domain)} 메일로 인증한 사람과는 서로 추천되지 않아요` : '학교·회사 메일로 인증하면 쓸 수 있어요'}</div></div>
+    <span class="switch"><input type="checkbox" role="switch" id="${id}" ${u.verified && u.avoidKnown ? 'checked' : ''} ${u.verified ? '' : 'disabled'}><span></span></span></div>`;
+}
+
 /* ================= 둘러보기 ================= */
-function candidates() {
+function candidates({ ignoreOrg = false } = {}) {
   const u = state.user, f = state.filters;
   return PROFILES.filter(p =>
     !state.swiped[p.id] && !isBlocked(p.id) &&
     (u.interestedIn === 'A' || p.gender === u.interestedIn) &&
-    p.age >= f.ageMin && p.age <= f.ageMax && p.dist <= f.maxDist
+    p.age >= f.ageMin && p.age <= f.ageMax && p.dist <= f.maxDist &&
+    (f.status === 'all' || p.status === f.status) && (!f.verifiedOnly || p.verified) &&
+    (ignoreOrg || !isSameOrg(p))
   ).sort((a, b) => sharedInterests(b).length - sharedInterests(a).length || a.dist - b.dist);
+}
+// 같은 회사·학교 사람 숨기기 (양쪽 모두 인증했을 때만 알 수 있어요)
+function isSameOrg(p) {
+  const u = state.user;
+  return !!(u.verified && u.avoidKnown && p.orgDomain && p.orgDomain === u.verified.domain);
+}
+function filterSummary() {
+  const f = state.filters, parts = [];
+  if (f.status !== 'all') parts.push(STATUS[f.status].l + '만');
+  if (f.verifiedOnly) parts.push('인증만');
+  return parts.join(' · ');
 }
 function cardHTML(p, behind) {
   const shared = sharedInterests(p);
@@ -541,6 +700,7 @@ function cardHTML(p, behind) {
     <div class="stamp like" aria-hidden="true">좋아요</div><div class="stamp nope" aria-hidden="true">패스</div>
     ${behind ? '' : `<button class="card-more" type="button" data-detail aria-label="${esc(p.name)}님 프로필 자세히 보기">ⓘ</button>`}
     <div class="card-info">
+      ${badges(p)}
       <h2>${esc(p.name)} <small>${p.age}</small></h2>
       <div class="card-meta">${esc(p.job)} · ${esc(p.region)} · ${distText(p.dist)}</div>
       ${shared.length ? `<div class="card-meta" style="margin-top:-6px"><strong>💗 공통 관심사 ${shared.length}개</strong></div>` : ''}
@@ -551,11 +711,14 @@ function cardHTML(p, behind) {
 function renderDiscover() {
   setTitle('둘러보기');
   const list = candidates();
-  const right = `<button class="icon-btn" type="button" id="filter-btn" aria-label="필터 설정">${ICON.sliders}</button>`;
+  const fs = filterSummary();
+  const right = `${fs ? `<button class="filter-pill" type="button" id="fpill" aria-label="필터: ${fs}. 눌러서 바꾸기">${esc(fs)}</button>` : ''}<button class="icon-btn" type="button" id="filter-btn" aria-label="필터 설정">${ICON.sliders}</button>`;
   if (!list.length) {
     const passed = Object.values(state.swiped).filter(v => v === 'pass').length;
+    const hiddenOrg = candidates({ ignoreOrg: true }).filter(isSameOrg).length;
     shell({ right, active: 'discover', body: `<div class="empty"><div class="big" aria-hidden="true">🌙</div>
-      <h2>지금은 소개해 드릴 분이 없어요</h2><p>조건을 넓히거나, 넘겼던 분들을 다시 볼 수 있어요.</p>
+      <h2>지금은 소개해 드릴 분이 없어요</h2><p>${fs ? `지금 <strong>${esc(fs)}</strong> 보고 있어요. ` : ''}조건을 넓히거나, 넘겼던 분들을 다시 볼 수 있어요.</p>
+      ${hiddenOrg ? `<p class="sub">같은 학교·회사라서 숨긴 분이 ${hiddenOrg}명 있어요. <a href="#/settings">설정에서 바꾸기</a></p>` : ''}
       <div class="stack">
         <button class="btn btn-primary" type="button" id="widen">필터 넓히기</button>
         ${passed ? `<button class="btn btn-ghost" type="button" id="replay">넘긴 ${passed}명 다시 보기</button>` : ''}
@@ -568,6 +731,7 @@ function renderDiscover() {
       state.lastPass = null; save(); renderDiscover();
     };
     $app.querySelector('#filter-btn').onclick = openFilters;
+    if ($app.querySelector('#fpill')) $app.querySelector('#fpill').onclick = openFilters;
     return;
   }
   const [top, second] = list;
@@ -602,6 +766,7 @@ function renderDiscover() {
   card.querySelector('[data-detail]').onclick = e => { e.stopPropagation(); openProfileSheet(top); };
   $app.querySelector('#undo').onclick = undo;
   $app.querySelector('#filter-btn').onclick = openFilters;
+  if ($app.querySelector('#fpill')) $app.querySelector('#fpill').onclick = openFilters;
   document.onkeydown = e => {
     if (document.querySelector('.overlay') || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
     if (e.key === 'ArrowLeft') { e.preventDefault(); decide('pass'); }
@@ -673,6 +838,11 @@ function showMatch(p) {
 function openFilters() {
   const f = { ...state.filters };
   const s = openSheet(`<h2>필터</h2>
+    <div class="field" role="radiogroup" aria-labelledby="lb-fs"><span class="label" id="lb-fs">신분</span><div class="seg seg-4">
+      ${[['all', '모두'], ['student', '대학생'], ['worker', '직장인'], ['other', '그 외']].map(([v, l]) => `<input type="radio" name="fs" id="fs-${v}" value="${v}" ${f.status === v ? 'checked' : ''}><label for="fs-${v}">${l}</label>`).join('')}
+    </div></div>
+    <div class="row-item" style="margin:-6px 0 14px"><div><label for="f-ver">인증된 사람만 보기</label><div class="sub">학교·회사 메일로 인증한 사람만 보여요</div></div>
+      <span class="switch"><input type="checkbox" role="switch" id="f-ver" ${f.verifiedOnly ? 'checked' : ''}><span></span></span></div>
     <div class="field"><span class="label">나이 <span class="range-val" id="age-v">${f.ageMin}~${f.ageMax}세</span></span>
       <div class="range-row"><label class="sr-only" for="a-min">최소 나이</label><input type="range" id="a-min" min="19" max="60" value="${f.ageMin}">
       <label class="sr-only" for="a-max">최대 나이</label><input type="range" id="a-max" min="19" max="60" value="${f.ageMax}"></div>
@@ -689,7 +859,13 @@ function openFilters() {
     s.querySelector('#dist-v').textContent = f.maxDist >= 500 ? '전국' : f.maxDist + 'km';
   };
   amin.oninput = () => sync(amin); amax.oninput = () => sync(amax); dist.oninput = () => sync(dist);
-  s.querySelector('#f-reset').onclick = () => { amin.value = 19; amax.value = 45; dist.value = 100; sync(); };
+  s.querySelectorAll('input[name=fs]').forEach(r => r.onchange = () => { f.status = r.value; });
+  const ver = s.querySelector('#f-ver');
+  ver.onchange = () => { f.verifiedOnly = ver.checked; };
+  s.querySelector('#f-reset').onclick = () => {
+    amin.value = 19; amax.value = 45; dist.value = 100; sync();
+    s.querySelector('#fs-all').checked = true; f.status = 'all'; ver.checked = false; f.verifiedOnly = false;
+  };
   s.querySelector('#f-apply').onclick = () => {
     state.filters = f; save(); closeSheet();
     const n = candidates().length;
@@ -703,8 +879,9 @@ function openProfileSheet(p, { inChat = false } = {}) {
   const shared = sharedInterests(p);
   const s = openSheet(`
     <div class="detail-photo" style="${avatarStyle(p)}"><span class="avatar-face" aria-hidden="true">${p.emoji}</span></div>
-    <h2>${esc(p.name)}, ${p.age}</h2>
-    <dl class="kv"><dt>직업</dt><dd>${esc(p.job)}</dd><dt>지역</dt><dd>${esc(p.region)} · ${distText(p.dist)}</dd>${p.height ? `<dt>키</dt><dd>${p.height}cm</dd>` : ''}</dl>
+    <h2>${esc(p.name)}, ${p.age}${vcheck(p)}</h2>
+    ${badges(p, 'light')}
+    <dl class="kv"><dt>${jobLabel(p.status).l}</dt><dd>${esc(p.job)}</dd><dt>${fieldLabel(p.status)}</dt><dd>${esc(p.field)}</dd><dt>지역</dt><dd>${esc(p.region)} · ${distText(p.dist)}</dd>${p.height ? `<dt>키</dt><dd>${p.height}cm</dd>` : ''}</dl>
     <p>${esc(p.bio)}</p>
     ${p.prompt ? `<div class="prompt-box"><div class="q">${esc(p.prompt.q)}</div><div class="a">${esc(p.prompt.a)}</div></div>` : ''}
     <h3 style="font-size:15px;margin-top:16px">관심사 ${shared.length ? `<span style="color:var(--primary)">· 공통 ${shared.length}개</span>` : ''}</h3>
@@ -771,7 +948,7 @@ function renderMatches() {
       ${threads.length ? `<ul class="thread-list">${threads.map(id => {
         const p = byId(id), m = lastMsg(id), unread = state.matches[id].unread || 0;
         return `<li><a href="#/chat/${id}" class="${unread ? 'unread' : ''}">${avatar(p, 'av-s')}
-          <div class="tx"><div class="nm"><span>${esc(p.name)}</span><time>${timeText(m.at)}</time></div>
+          <div class="tx"><div class="nm"><span>${esc(p.name)}${vcheck(p)}</span><time>${timeText(m.at)}</time></div>
           <div class="last">${m.from === 'me' ? '나: ' : ''}${esc(m.text)}</div></div>
           ${unread ? `<span class="dot" aria-label="안 읽은 메시지 ${unread}개"></span>` : ''}</a></li>`;
       }).join('')}</ul>` : `<p style="color:var(--muted)">위의 새 매칭을 눌러 먼저 인사해 보세요 👋</p>`}`;
@@ -804,7 +981,7 @@ function renderChat(id) {
   $app.innerHTML = `<div class="app chat">
     <header class="topbar">
       <button class="icon-btn" type="button" id="c-back" aria-label="대화 목록으로">←</button>
-      <button class="chat-head-btn" type="button" id="c-prof" aria-label="${esc(p.name)}님 프로필 보기">${avatar(p, 'av-xs')}<span style="min-width:0"><strong>${esc(p.name)}</strong><small>${esc(p.job)} · ${esc(p.region)}</small></span></button>
+      <button class="chat-head-btn" type="button" id="c-prof" aria-label="${esc(p.name)}님 프로필 보기">${avatar(p, 'av-xs')}<span style="min-width:0"><strong>${esc(p.name)}${vcheck(p)}</strong><small>${esc(p.job)} · ${esc(p.region)}</small></span></button>
       <button class="icon-btn" type="button" id="c-menu" aria-label="대화 메뉴">⋯</button>
     </header>
     <div class="msgs" id="msgs" role="log" aria-live="polite" aria-label="메시지"></div>
@@ -911,6 +1088,7 @@ function renderChat(id) {
 /* ================= 내 프로필 ================= */
 function completeness(u) {
   const checks = [
+    [!!u.verified || u.status === 'other', '학교·회사 메일로 인증해 보세요 (✓ 배지가 붙어요)'],
     [u.photos.length > 0, '사진을 1장 이상 올려 보세요 (매칭 확률이 높아져요)'],
     [u.photos.length > 1, '사진을 2장 이상 올려 보세요'],
     [u.bio.length >= 40, '자기소개를 40자 이상 써 보세요'],
@@ -927,11 +1105,15 @@ function renderProfile() {
   const matchN = Object.keys(state.matches).filter(id => !isBlocked(id)).length;
   const likeN = Object.values(state.swiped).filter(v => v === 'like').length;
   shell({ title: '내 프로필', active: 'profile', right: `<button class="icon-btn" type="button" id="to-settings" aria-label="설정">${ICON.gear}</button>`, body: `
-    <div class="me-head">${avatar(me)}<h2>${esc(u.name)}, ${u.age}</h2><p>${esc(u.job)} · ${esc(u.region)}</p></div>
+    <div class="me-head">${avatar(me)}<h2>${esc(u.name)}, ${u.age}${vcheck(u)}</h2><p>${esc(u.job)} · ${esc(u.region)}</p>${badges(u, 'light center')}</div>
     <div class="card-box"><h3>프로필 완성도 <span style="color:var(--primary)">${c.pct}%</span></h3>
       <div class="meter" role="progressbar" aria-label="프로필 완성도" aria-valuenow="${c.pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${c.pct}%"></i></div>
       ${c.todo.length ? `<ul class="todo">${c.todo.slice(0, 3).map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p style="margin:6px 0 0;color:var(--muted);font-size:14px">완벽해요! 🎉</p>'}
       <a class="btn btn-primary btn-block" href="#/edit" style="margin-top:14px">프로필 수정하기</a></div>
+    <div class="card-box"><h3>신분·인증</h3>
+      <div class="row-item"><span>신분</span><strong>${STATUS[u.status].ic} ${STATUS[u.status].l}</strong></div>
+      <div class="row-item"><span>${fieldLabel(u.status)}</span><strong>${esc(u.field)}</strong></div>
+      <div style="margin-top:8px">${verifyBox(u.verified, u.status)}</div></div>
     <div class="card-box"><h3>활동</h3>
       <div class="row-item"><span>보낸 좋아요</span><strong>${likeN}</strong></div>
       <div class="row-item"><span>매칭</span><strong>${matchN}</strong></div></div>
@@ -940,6 +1122,8 @@ function renderProfile() {
       <h3 style="margin-top:14px">관심사</h3><div class="tags-dark">${u.interests.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
       <dl class="kv" style="margin-top:14px"><dt>성별</dt><dd>${genderLabel(u.gender)}</dd>${u.height ? `<dt>키</dt><dd>${u.height}cm</dd>` : ''}<dt>만나고 싶은 상대</dt><dd>${u.interestedIn === 'A' ? '모두' : genderLabel(u.interestedIn)}</dd></dl></div>` });
   $app.querySelector('#to-settings').onclick = () => go('settings');
+  const vb = $app.querySelector('#do-verify');
+  if (vb) vb.onclick = () => openVerifySheet(u.status, v => { u.verified = v; u.avoidKnown = true; save(); renderProfile(); });
 }
 function renderEdit() {
   setTitle('프로필 수정');
@@ -951,7 +1135,11 @@ function renderEdit() {
       <div class="field"><label for="e-nick">닉네임</label><input class="input" id="e-nick" maxlength="10" value="${esc(e.name)}"></div>
       <div class="field"><label for="e-bio">자기소개</label><textarea class="input" id="e-bio" maxlength="300">${esc(e.bio)}</textarea><div class="counter"><span id="e-bio-n">${e.bio.length}</span>/300</div></div>
       <div class="field"><label for="e-prompt">요즘 빠져 있는 것 <span class="opt">(선택)</span></label><input class="input" id="e-prompt" maxlength="40" placeholder="예: 동네 빵집 도장 깨기" value="${esc(e.prompt.a)}"></div>
-      <div class="field"><label for="e-job">직업</label><input class="input" id="e-job" maxlength="20" value="${esc(e.job)}"></div>
+      <div class="field" role="radiogroup" aria-labelledby="lb-es"><span class="label" id="lb-es">신분</span><div class="seg">
+        ${Object.entries(STATUS).map(([v, st]) => `<input type="radio" name="es" id="es-${v}" value="${v}" ${e.status === v ? 'checked' : ''}><label for="es-${v}">${st.ic} ${st.l}</label>`).join('')}</div>
+        ${u.verified && e.status !== u.status ? '<div class="error">신분을 바꾸면 인증 배지가 사라지고 다시 인증해야 해요.</div>' : ''}</div>
+      <div class="field"><label for="e-field">${fieldLabel(e.status)}</label><select class="input" id="e-field"><option value="">선택해 주세요</option>${fieldOptions(e.status).map(o => `<option ${e.field === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
+      <div class="field"><label for="e-job">${jobLabel(e.status).l}</label><input class="input" id="e-job" maxlength="20" placeholder="${jobLabel(e.status).ph}" value="${esc(e.job)}"></div>
       <div class="field"><label for="e-region">지역</label><select class="input" id="e-region">${REGIONS.map(r => `<option ${e.region === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
       <div class="field"><label for="e-height">키 <span class="opt">(선택)</span></label><input class="input" id="e-height" type="number" inputmode="numeric" min="120" max="230" placeholder="cm" value="${e.height || ''}"></div>
       <div class="field" role="radiogroup" aria-labelledby="lb-ei"><span class="label" id="lb-ei">만나고 싶은 상대</span><div class="seg">
@@ -966,6 +1154,12 @@ function renderEdit() {
     q('#e-bio').oninput = ev => { e.bio = ev.target.value; q('#e-bio-n').textContent = e.bio.length; };
     q('#e-prompt').oninput = ev => e.prompt.a = ev.target.value;
     q('#e-job').oninput = ev => e.job = ev.target.value;
+    q('#e-field').onchange = ev => e.field = ev.target.value;
+    $app.querySelectorAll('input[name=es]').forEach(r => r.onchange = () => {
+      e.status = r.value;
+      if (!fieldOptions(e.status).includes(e.field)) e.field = '';
+      const y = window.scrollY; draw(); window.scrollTo(0, y);
+    });
     q('#e-region').onchange = ev => e.region = ev.target.value;
     q('#e-height').oninput = ev => e.height = ev.target.value;
     $app.querySelectorAll('input[name=ei]').forEach(r => r.onchange = () => e.interestedIn = r.value);
@@ -979,12 +1173,14 @@ function renderEdit() {
     bindPhotos($app, e.photos, () => { const y = window.scrollY; draw(); window.scrollTo(0, y); });
     q('#e-save').onclick = () => {
       const err = stepError('basic', { nickname: e.name, birth: u.birth, gender: u.gender, interestedIn: e.interestedIn })
-        || stepError('more', { region: e.region, job: e.job, height: e.height ?? '' })
+        || stepError('more', { status: e.status, field: e.field, region: e.region, job: e.job, height: e.height ?? '' })
         || stepError('interests', e) || stepError('intro', e);
       if (err) { q('#e-err').textContent = err; q('#e-err').scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
       state.user = { ...u, name: e.name.trim(), bio: e.bio.trim(), job: e.job.trim(), region: e.region, height: e.height ? +e.height : null,
-        interestedIn: e.interestedIn, interests: e.interests, photos: e.photos, prompt: { q: '요즘 빠져 있는 것', a: e.prompt.a.trim() } };
-      save(); go('profile'); toast('프로필을 저장했어요.');
+        interestedIn: e.interestedIn, interests: e.interests, photos: e.photos, prompt: { q: '요즘 빠져 있는 것', a: e.prompt.a.trim() },
+        status: e.status, field: e.field, verified: e.status === u.status ? u.verified : null };
+      save(); go('profile');
+      toast(u.verified && e.status !== u.status ? '저장했어요. 신분이 바뀌어서 인증을 다시 해 주세요.' : '프로필을 저장했어요.');
     };
   };
   draw();
@@ -1004,6 +1200,9 @@ function renderSettings() {
         <span class="switch"><input type="checkbox" role="switch" id="s-notify" ${st.notify ? 'checked' : ''}><span></span></span></div>
       <div class="row-item"><div><label for="s-mkt">이벤트·혜택 알림</label><div class="sub">선택 사항이에요</div></div>
         <span class="switch"><input type="checkbox" role="switch" id="s-mkt" ${state.user.marketing ? 'checked' : ''}><span></span></span></div></div>
+    <div class="card-box"><h3>아는 사람 피하기</h3>
+      ${avoidRow('s-avoid', state.user)}
+      ${state.user.verified || state.user.status === 'other' ? '' : '<a class="btn btn-ghost btn-block" href="#/profile" style="margin-top:8px">인증하러 가기</a>'}</div>
     <div class="card-box"><h3>차단 목록 <span style="color:var(--muted);font-weight:500">${blocked.length}명</span></h3>
       ${blocked.length ? blocked.map(p => `<div class="row-item"><span style="display:flex;gap:10px;align-items:center">${avatar(p, 'av-xs')}${esc(p.name)}</span><button class="btn btn-ghost" style="min-height:38px;padding:0 14px" type="button" data-unblock="${p.id}">차단 해제</button></div>`).join('') : '<p style="margin:0;color:var(--muted);font-size:14px">차단한 사람이 없어요.</p>'}</div>
     <div class="card-box"><h3>정보</h3>
@@ -1017,6 +1216,10 @@ function renderSettings() {
   q('#s-theme').onchange = ev => { st.theme = ev.target.value; save(); applyTheme(); };
   q('#s-notify').onchange = ev => { st.notify = ev.target.checked; save(); toast(st.notify ? '알림을 켰어요.' : '알림을 껐어요.'); };
   q('#s-mkt').onchange = ev => { state.user.marketing = ev.target.checked; save(); };
+  q('#s-avoid').onchange = ev => {
+    state.user.avoidKnown = ev.target.checked; save();
+    toast(ev.target.checked ? '같은 회사·학교 사람이 서로 보이지 않아요.' : '같은 회사·학교 사람도 추천돼요.');
+  };
   $app.querySelectorAll('[data-unblock]').forEach(b => b.onclick = () => {
     const id = b.dataset.unblock;
     state.blocked = state.blocked.filter(x => x !== id); save(); renderSettings();
