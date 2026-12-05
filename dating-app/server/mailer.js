@@ -14,7 +14,7 @@ async function sendCode(env, to, code) {
   }
   await transport.sendMail({
     from: env.SMTP_FROM, to,
-    subject: '[첫눈] 학교·회사 메일 인증번호',
+    subject: '[루담] 학교·회사 메일 인증번호',
     text: `인증번호: ${code}\n\n10분 안에 입력해 주세요. 직접 요청하지 않았다면 이 메일은 무시해 주세요.\n인증이 끝나면 이 메일 주소는 저장하지 않고 도메인만 남겨요.`,
   });
 }

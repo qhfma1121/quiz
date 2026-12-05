@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 > nul
-title 첫눈 서버
+title 루담 서버
 where node > nul 2> nul
 if errorlevel 1 (
   echo.

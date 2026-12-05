@@ -64,7 +64,7 @@ function checkTotp(secret, code, lastStep, t = Date.now()) {
   }
   return null;
 }
-const otpauthUri = (secret, username, issuer = '첫눈 운영자') =>
+const otpauthUri = (secret, username, issuer = '루담 운영자') =>
   `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(username)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 
 module.exports = { ROLES, can, hashPassword, checkPassword, passwordError, newTotpSecret, totpAt, checkTotp, otpauthUri };

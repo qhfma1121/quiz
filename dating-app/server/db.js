@@ -6,7 +6,10 @@ const { DatabaseSync } = require('node:sqlite');
 
 function open(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true });
-  const db = new DatabaseSync(path.join(dataDir, 'cheotnun.db'));
+  // 이름을 바꾸기 전(첫눈)의 DB 파일이 있으면 이어서 써요
+  const oldFile = path.join(dataDir, 'cheotnun.db'), file = path.join(dataDir, 'rudam.db');
+  if (fs.existsSync(oldFile) && !fs.existsSync(file)) for (const ext of ['', '-wal', '-shm']) if (fs.existsSync(oldFile + ext)) fs.renameSync(oldFile + ext, file + ext);
+  const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;

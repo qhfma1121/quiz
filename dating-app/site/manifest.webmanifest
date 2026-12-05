@@ -1,6 +1,6 @@
 {
-  "name": "첫눈 — 소개팅",
-  "short_name": "첫눈",
+  "name": "루담 — 소개팅",
+  "short_name": "루담",
   "start_url": "./#/discover",
   "scope": "./",
   "display": "standalone",

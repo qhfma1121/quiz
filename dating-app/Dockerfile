@@ -1,4 +1,4 @@
-# 첫눈 서버 이미지: docker build -t cheotnun . && docker run -p 8080:8080 --env-file server/.env -v cheotnun-data:/data cheotnun
+# 루담 서버 이미지: docker build -t rudam . && docker run -p 8080:8080 --env-file server/.env -v rudam-data:/data rudam
 FROM node:22-alpine
 WORKDIR /app
 COPY server/package.json server/

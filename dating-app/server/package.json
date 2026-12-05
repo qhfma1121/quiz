@@ -1,8 +1,8 @@
 {
-  "name": "cheotnun-server",
+  "name": "rudam-server",
   "private": true,
   "version": "0.1.0",
-  "description": "첫눈 소개팅 서비스 서버",
+  "description": "루담 소개팅 서비스 서버",
   "main": "server.js",
   "engines": { "node": ">=22.13" },
   "scripts": {

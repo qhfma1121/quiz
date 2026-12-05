@@ -1,4 +1,4 @@
-/* 첫눈 운영자 페이지
+/* 루담 운영자 페이지
  * - 서버 모드: ADMIN_TOKEN 으로 로그인해 /api/admin/* 를 불러요. 모든 조회·처리는 서버의 운영자 기록(admin_logs)에 남아요.
  * - 체험 모드: 서버가 없으면(파일로 열거나 정적 호스팅) 예시 데이터로 같은 화면을 보여 줘요.
  */
@@ -266,7 +266,7 @@ async function boot() {
   renderLogin();
 }
 const loginFrame = (title, inner) => `<main class="adm-login"><div class="adm-login-card">
-  <div class="adm-brand">${svg(I.shield, 22)}<span>첫눈 운영자</span></div><h1>${title}</h1>${inner}
+  <div class="adm-brand">${svg(I.shield, 22)}<span>루담 운영자</span></div><h1>${title}</h1>${inner}
   <a class="adm-back" href="./">← 서비스로 돌아가기</a></div></main>`;
 function renderSetup(st) {
   $root.innerHTML = loginFrame('처음 운영자 계정 만들기', `
@@ -332,7 +332,7 @@ function renderShell() {
   if (!tabs.some(t => t[0] === ui.tab)) ui.tab = 'dash';
   $root.innerHTML = `<div class="adm">
     <aside class="adm-side">
-      <div class="adm-brand">${svg(I.shield, 22)}<span>첫눈 운영자</span></div>
+      <div class="adm-brand">${svg(I.shield, 22)}<span>루담 운영자</span></div>
       ${ui.mode === 'demo' ? '<span class="adm-demo">체험 모드 · 예시 데이터</span>' : ''}
       <nav class="adm-nav" aria-label="운영 메뉴">
         ${tabs.map(([k, label, ic]) => `<button type="button" data-tab="${k}">${svg(ic)}<span>${label}</span><i class="adm-count" data-count="${k}" hidden></i></button>`).join('')}

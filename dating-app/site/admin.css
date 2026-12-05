@@ -1,4 +1,4 @@
-/* 첫눈 운영자 페이지 — styles.css 의 색·글꼴·버튼을 그대로 쓰고, 넓은 화면용 배치만 더해요. */
+/* 루담 운영자 페이지 — styles.css 의 색·글꼴·버튼을 그대로 쓰고, 넓은 화면용 배치만 더해요. */
 .adm-body { background: var(--surface-2); }
 .adm-muted { color: var(--muted); }
 .adm-small { font-size: 13.5px; margin: 8px 0 0; }

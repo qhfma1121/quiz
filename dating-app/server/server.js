@@ -1,6 +1,6 @@
 'use strict';
 /*
- * 첫눈 서버 — 회원가입(휴대폰 본인인증), 학교·회사 메일 인증, 추천·매칭, 실시간 채팅, 신고·차단.
+ * 루담 서버 — 회원가입(휴대폰 본인인증), 학교·회사 메일 인증, 추천·매칭, 실시간 채팅, 신고·차단.
  * 외부 패키지 없이 Node.js 22 이상에서 돌아가요. (메일 발송만 nodemailer가 있으면 SMTP로 보내요)
  *
  *   node server/server.js            → http://localhost:8080
@@ -1022,7 +1022,7 @@ if (require.main === module) {
   server.listen(PORT, () => {
     const lan = Object.values(require('node:os').networkInterfaces()).flat()
       .filter(n => n && n.family === 'IPv4' && !n.internal).map(n => `http://${n.address}:${PORT}`);
-    console.log(`\n  첫눈 서버가 켜졌어요 → http://localhost:${PORT}`);
+    console.log(`\n  루담 서버가 켜졌어요 → http://localhost:${PORT}`);
     if (!PROD && lan.length) console.log(`  같은 와이파이의 휴대폰에서는 → ${lan.join('  또는  ')}`);
     console.log(`  운영자 페이지 → http://localhost:${PORT}/admin.html`);
     if (!PROD && adminCount() === 0) console.log(`  운영자 설치 키(처음 계정 만들 때 한 번만) → ${env.ADMIN_TOKEN}`);
