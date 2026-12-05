@@ -1,34 +1,39 @@
+@font-face { font-family: "Pretendard"; font-weight: 500; font-display: swap; src: url("fonts/Pretendard-Medium.subset.woff2") format("woff2"); }
+@font-face { font-family: "Pretendard"; font-weight: 600; font-display: swap; src: url("fonts/Pretendard-SemiBold.subset.woff2") format("woff2"); }
+@font-face { font-family: "Pretendard"; font-weight: 700; font-display: swap; src: url("fonts/Pretendard-Bold.subset.woff2") format("woff2"); }
+@font-face { font-family: "Pretendard"; font-weight: 800; font-display: swap; src: url("fonts/Pretendard-ExtraBold.subset.woff2") format("woff2"); }
+
 :root {
-  --bg: #fafafa;
+  --bg: #ffffff;
   --surface: #ffffff;
-  --surface-2: #f3f3f5;
-  --text: #22181b;
-  --muted: #6e5f64;
-  --line: #e8e8ec;
-  --primary: #e8456b;
-  --primary-press: #cf355a;
-  --primary-soft: #ffe3ea;
+  --surface-2: #f2f4f6;
+  --text: #191f28;
+  --muted: #6b7684;
+  --line: #e5e8eb;
+  --primary: #f04470;
+  --primary-press: #d93560;
+  --primary-soft: #ffeef2;
   --on-primary: #ffffff;
   --like: #1f9d6b;
-  --pass: #6e5f64;
+  --pass: #4e5968;
   --danger: #c62f3c;
-  --shadow: 0 10px 30px rgba(80, 20, 40, .12);
-  --radius: 18px;
+  --shadow: 0 8px 24px rgba(0, 0, 0, .08);
+  --radius: 22px;
   --nav-h: 64px;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #111113; --surface: #1a1a1d; --surface-2: #242428; --text: #f2f2f4; --muted: #a3a3ab;
+    --bg: #17171c; --surface: #202027; --surface-2: #2c2c35; --text: #f2f4f6; --muted: #9ea4ad;
     --line: #2e2e33; --primary: #ff6b8d; --primary-press: #ff86a1; --primary-soft: #3d2129;
-    --on-primary: #1a0a10; --like: #3ccf92; --pass: #b8a8ae; --danger: #ff6b74;
+    --on-primary: #1a0a10; --like: #3ccf92; --pass: #c9cdd2; --danger: #ff6b74;
     --shadow: 0 10px 30px rgba(0, 0, 0, .45); color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #111113; --surface: #1a1a1d; --surface-2: #242428; --text: #f2f2f4; --muted: #a3a3ab;
+  --bg: #17171c; --surface: #202027; --surface-2: #2c2c35; --text: #f2f4f6; --muted: #9ea4ad;
   --line: #2e2e33; --primary: #ff6b8d; --primary-press: #ff86a1; --primary-soft: #3d2129;
-  --on-primary: #1a0a10; --like: #3ccf92; --pass: #b8a8ae; --danger: #ff6b74;
+  --on-primary: #1a0a10; --like: #3ccf92; --pass: #c9cdd2; --danger: #ff6b74;
   --shadow: 0 10px 30px rgba(0, 0, 0, .45); color-scheme: dark;
 }
 
@@ -37,7 +42,7 @@ html, body { margin: 0; height: 100%; }
 body {
   background: var(--bg); color: var(--text);
   font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
-  font-size: 16px; line-height: 1.55; -webkit-font-smoothing: antialiased;
+  font-size: 16px; font-weight: 500; line-height: 1.55; letter-spacing: -.01em; -webkit-font-smoothing: antialiased;
   word-break: keep-all; overflow-wrap: anywhere;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -469,3 +474,79 @@ svg { flex: none; }
 .card-shared { font-size: 13px; font-weight: 600; color: rgba(255,255,255,.92); margin-top: 6px; }
 .pill { display: inline-flex; align-items: center; gap: 4px; }
 .match-modal .av { color: #fff; font-weight: 800; }
+
+/* ================= 토스 스타일 다듬기: 두꺼운 글씨 · 둥근 모서리 · 회색 면 ================= */
+h1, h2, h3 { font-weight: 800; letter-spacing: -.03em; }
+.btn { min-height: 54px; border-radius: 16px; font-size: 16.5px; font-weight: 700; border: 0; }
+.btn-ghost, .btn-danger { background: var(--surface-2); }
+.btn-ghost:hover, .btn-danger:hover { background: color-mix(in srgb, var(--surface-2) 85%, var(--text)); }
+.input, select.input, textarea.input { background: var(--surface-2); border: 2px solid transparent; border-radius: 14px; min-height: 54px; font-weight: 600; }
+.input::placeholder, .composer textarea::placeholder { color: #b0b8c1; font-weight: 500; }
+.input:focus { border-color: var(--primary); background: var(--surface); }
+.readonly { background: var(--surface-2) !important; border: 0 !important; }
+.field > label, .field > .label { font-weight: 700; font-size: 15px; color: var(--muted); }
+.seg label { border: 0; background: var(--surface-2); font-weight: 700; min-height: 54px; border-radius: 14px; color: var(--muted); }
+.seg input:checked + label { background: var(--primary-soft); color: var(--primary); box-shadow: inset 0 0 0 2px var(--primary); }
+.chip { border: 0; background: var(--surface-2); font-weight: 700; color: var(--muted); min-height: 42px; padding: 9px 16px; }
+.chip[aria-pressed="true"] { background: var(--primary); color: #fff; }
+.check { border: 0; background: var(--surface-2); border-radius: 16px; }
+.check.all { box-shadow: inset 0 0 0 2px var(--primary); background: var(--primary-soft); }
+.photo-slot { border: 0; background: var(--surface-2); border-radius: 16px; }
+.card-box { border: 0; background: var(--surface-2); border-radius: var(--radius); padding: 20px; }
+.card-box h3 { font-size: 17px; }
+.feature { border: 0; background: var(--surface-2); }
+.faq details { border: 0; background: var(--surface-2); }
+.progress { height: 6px; background: var(--surface-2); }
+.ob-foot, .ob-head { border: 0; }
+.ob-foot { border-top: 0; }
+.ob-body h2 { font-size: 26px; font-weight: 800; letter-spacing: -.04em; }
+.ob-body .lead { font-weight: 500; }
+.tabbar { border-top: 1px solid var(--line); }
+.tabbar a { font-weight: 700; font-size: 11.5px; color: #b0b8c1; }
+.tabbar a[aria-current="page"] { color: var(--text); }
+.topbar, .app-head { border-bottom: 0; }
+.menu-list button { font-weight: 700; padding: 18px 4px; border-bottom: 0; border-radius: 12px; }
+.menu-list button:hover { background: var(--surface-2); }
+.sheet { border-radius: 28px 28px 0 0; }
+.tag, .pill { font-weight: 700; }
+.msg { font-weight: 500; }
+.msg.them { border: 0; background: var(--surface-2); }
+.composer textarea { border: 0; background: var(--surface-2); font-weight: 500; }
+.composer { border-top: 0; }
+.suggest button { border: 0; background: var(--primary-soft); font-weight: 700; }
+.thread-list a { border-bottom: 0; border-radius: 16px; padding: 12px 8px; }
+.thread-list a:hover { background: var(--surface-2); }
+.toast { border-radius: 16px; font-weight: 700; }
+.verify-box { border-radius: 16px; }
+.sub, .hint { font-weight: 500; }
+.switch span { background: #d1d6db; }
+
+/* 좋아요 · 패스 */
+.card { border-radius: 28px; box-shadow: 0 12px 32px rgba(0, 0, 0, .12); }
+.card-more { background: rgba(0, 0, 0, .28); backdrop-filter: blur(8px); }
+.actions { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.act-btn {
+  flex: 1; height: 60px; border: 0; border-radius: 20px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: 18px; font-weight: 800; letter-spacing: -.02em;
+  transition: transform .12s ease, background .15s ease;
+}
+.act-btn:active { transform: scale(.96); }
+.act-btn.pass { background: var(--surface-2); color: var(--pass); }
+.act-btn.pass:hover { background: color-mix(in srgb, var(--surface-2) 88%, var(--text)); }
+.act-btn.like { background: var(--primary); color: #fff; box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 30%, transparent); }
+.act-btn.like:hover { background: var(--primary-press); }
+.act-undo {
+  width: 60px; height: 60px; flex: none; border: 0; border-radius: 20px; cursor: pointer;
+  background: var(--surface-2); color: var(--pass); display: grid; place-items: center; transition: transform .12s ease;
+}
+.act-undo:active { transform: scale(.94); }
+.act-undo:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+.act-btn:focus-visible, .act-undo:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.kbd-hint { font-weight: 600; font-size: 12.5px; color: #b0b8c1; margin-top: 10px; }
+.stamp { border-radius: 16px; font-weight: 800; letter-spacing: 0; }
+.consents { border: 0; background: var(--surface-2); border-radius: 18px; padding: 4px 16px; }
+.consent { border-bottom: 0; }
+.consent .check { background: none; box-shadow: none; padding: 11px 0; font-weight: 600; }
+.l-nav .btn { min-height: 42px; padding: 0 18px; border-radius: 12px; font-size: 15px; }
+.card-box .input, .card-box select.input { background: var(--surface); }

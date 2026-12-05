@@ -96,7 +96,7 @@ function meAsProfile() {
   const u = state.user;
   return { ...u, emoji: u.gender === 'M' ? '🙂' : u.gender === 'F' ? '😊' : '🙂', hue: 345 };
 }
-const svg = (d, w = 22, extra = '') => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${d}</svg>`;
+const svg = (d, w = 22, extra = '') => `<svg ${extra} width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"  aria-hidden="true">${d}</svg>`;
 const P = {
   heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
   chat: '<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/>',
@@ -1078,10 +1078,9 @@ function renderDiscover() {
     <h2 class="sr-only">추천 프로필</h2>
     <div class="deck" id="deck">${second ? cardHTML(second, true) : ''}${cardHTML(top, false)}</div>
     <div class="actions">
-      <button class="act small" type="button" id="undo" aria-label="되돌리기" title="되돌리기" ${canUndo ? '' : 'disabled'}>${svg(P.undo, 20)}</button>
-      <button class="act pass" type="button" id="pass" aria-label="${esc(top.name)}님 패스" title="패스">${svg(P.x, 30, 'stroke-width="2.5"')}</button>
-      <button class="act like" type="button" id="like" aria-label="${esc(top.name)}님 좋아요" title="좋아요">${svg(P.heart, 30, 'fill="currentColor" stroke="none"')}</button>
-      <button class="act small" type="button" id="info" aria-label="${esc(top.name)}님 자세히 보기" title="자세히">${svg(P.info, 20)}</button>
+      <button class="act-undo" type="button" id="undo" aria-label="되돌리기" title="되돌리기" ${canUndo ? '' : 'disabled'}>${svg(P.undo, 22, 'stroke-width="2.4"')}</button>
+      <button class="act-btn pass" type="button" id="pass" aria-label="${esc(top.name)}님 패스">${svg(P.x, 22, 'stroke-width="3"')}<span>패스</span></button>
+      <button class="act-btn like" type="button" id="like" aria-label="${esc(top.name)}님 좋아요">${svg(P.heart, 22, 'fill="currentColor" stroke="none"')}<span>좋아요</span></button>
     </div>
     <p class="kbd-hint">키보드 ← 패스 · → 좋아요 · ↑ 자세히</p>` });
   const card = $app.querySelector('.card:not(.behind)');
@@ -1100,7 +1099,6 @@ function renderDiscover() {
   bindSwipe(card, decide, () => openProfileSheet(top));
   $app.querySelector('#pass').onclick = () => decide('pass');
   $app.querySelector('#like').onclick = () => decide('like');
-  $app.querySelector('#info').onclick = () => openProfileSheet(top);
   card.querySelector('[data-detail]').onclick = e => { e.stopPropagation(); openProfileSheet(top); };
   $app.querySelector('#undo').onclick = undo;
   $app.querySelector('#filter-btn').onclick = openFilters;
