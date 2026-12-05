@@ -1,7 +1,7 @@
 {
   "name": "루담 — 소개팅",
   "short_name": "루담",
-  "start_url": "./#/discover",
+  "start_url": "./#/intro",
   "scope": "./",
   "display": "standalone",
   "background_color": "#fff8f8",
