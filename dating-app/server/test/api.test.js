@@ -208,3 +208,21 @@ test('운영자 페이지: 첫 계정 만들기 → 로그인·2단계 인증 �
   for (const x of ['setup', 'login', 'login.fail', 'me.totp.on', 'accounts.create', 'users.ban', 'users.unban', 'accounts.update']) assert.ok(actions.includes(x), x + ' 기록');
   assert.ok(logs.find(x => x.action === 'users.ban').admin === 'boss', '누가 했는지 남아요');
 });
+
+test('성격·MBTI·체형·몸무게: 목록 밖 값은 버리고, 숨긴 몸무게는 남에게 안 보여요', async () => {
+  const X = client(), Y = client();
+  await signup(X, { phone: '01011223344', gender: 'F', interestedIn: 'M', birth: '1994-04-04' });
+  await signup(Y, { phone: '01055667788', gender: 'M', interestedIn: 'F', birth: '1992-02-02' });
+  const bad = await X('PATCH', '/api/me', { details: { weight: 500 } });
+  assert.equal(bad.status, 400);
+  const r = await X('PATCH', '/api/me', { details: { personality: ['다정한', '유쾌한', '차분한', '활발한', '없는성격'], mbti: 'ENFP', body: '슬림', weight: 50, weightPublic: false, drink: '가끔 마셔요', smoke: '이상한값' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const mine = r.data.user.details;
+  assert.deepEqual(mine.personality, ['다정한', '유쾌한', '차분한'], '최대 3개, 목록 안에서만');
+  assert.equal(mine.weight, 50);
+  assert.equal(mine.smoke, '');
+  const seen = (await Y('GET', '/api/discover')).data.pool.find(p => p.name === '테스트' && p.details && p.details.mbti === 'ENFP');
+  assert.ok(seen, '상대 추천 목록에 보여요');
+  assert.ok(!('weight' in seen.details), '숨긴 몸무게는 빠져요');
+  assert.equal(seen.details.body, '슬림');
+});

@@ -79,7 +79,7 @@ const Demo = (() => {
     id: p.id, name: p.name, age: p.age, gender: p.gender, region: p.region, status: p.status, field: p.field, job: p.job,
     verified: p.verified ? p.status === 'student' ? 'student' : 'worker' : null, banned: false, photos: 0, hue: p.hue,
     joinedAt: t0 - ((i * 7) % 14) * DAY - i * 3.1e6, lastSeen: t0 - (i % 5) * 3.6e6 * (i % 3 + 1), reports: 0,
-    interestedIn: p.gender === 'F' ? 'M' : 'F', height: p.height, interests: p.interests, bio: p.bio, prompt: p.prompt ? p.prompt.a : '',
+    interestedIn: p.gender === 'F' ? 'M' : 'F', height: p.height, details: p.details, interests: p.interests, bio: p.bio, prompt: p.prompt ? p.prompt.a : '',
     orgDomain: p.orgDomain, sameOrgOk: p.sameOrgOk ? 1 : 0, marketing: i % 2 === 0, ads: i % 3 === 0, nightAds: false,
   }));
   const byId = id => users.find(u => u.id === id);
@@ -99,7 +99,7 @@ const Demo = (() => {
   const sync = () => users.forEach(u => { u.reports = reports.filter(r => r.target === u.id).length; });
   sync();
   const log = (action, target) => logs.unshift({ ip: '체험 모드', admin: 'owner', action, target: target ?? null, at: Date.now() });
-  const strip = u => { const { interestedIn, height, interests, bio, prompt, orgDomain, sameOrgOk, marketing, ads, nightAds, ...row } = u; return row; };
+  const strip = u => { const { interestedIn, height, details, interests, bio, prompt, orgDomain, sameOrgOk, marketing, ads, nightAds, ...row } = u; return row; };
   function handle(method, path, body = {}) {
     const [p, qs] = path.split('?'), q = new URLSearchParams(qs || '');
     let m;
@@ -514,7 +514,9 @@ async function openUser(id) {
       <div><b>${fmtN(u.counts.blockedBy)}</b><span>차단당함</span></div></div></section>
     <section class="adm-sec"><h3>프로필</h3><dl>
       ${row('회원 번호', `<code>${esc(u.id)}</code>`)}${row('지역', esc(u.region))}${row('키', u.height ? u.height + 'cm' : '-')}
-      ${row('만나고 싶은 상대', GENDER_LABEL[u.interestedIn] || '-')}${row('관심사', esc((u.interests || []).join(', ')))}
+      ${row('만나고 싶은 상대', GENDER_LABEL[u.interestedIn] || '-')}
+      ${(() => { const d = u.details || {}; return row('성격', esc((d.personality || []).join(', ')) || '-') + row('MBTI · 체형', esc([d.mbti, d.body].filter(Boolean).join(' · ')) || '-')
+        + row('몸무게', d.weight ? `${d.weight}kg${d.weightPublic ? '' : ' <span class="adm-muted">(비공개)</span>'}` : '-') + row('음주 · 흡연', esc([d.drink, d.smoke].filter(Boolean).join(' · ')) || '-'); })()}${row('관심사', esc((u.interests || []).join(', ')))}
       ${row('자기소개', esc(u.bio) || '-')}${row('요즘 빠져 있는 것', esc(u.prompt) || '-')}
       ${row('인증 메일 도메인', u.orgDomain ? `${esc(u.orgDomain)} <span class="adm-muted">(회원에게 공개 안 됨)</span>` : '-')}
       ${row('같은 소속 만남', u.sameOrgOk === 1 ? '괜찮아요' : u.sameOrgOk === 0 ? '피하고 싶어요' : '-')}

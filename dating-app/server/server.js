@@ -40,7 +40,7 @@ const db = open(DATA_DIR);
 
 // 사이트와 같은 목록(관심사·지역·직종 등)을 쓰기 위해 site/data.js 를 읽어요
 const SHARED = vm.runInNewContext(fs.readFileSync(path.join(SITE_DIR, 'data.js'), 'utf8') +
-  ';({ INTERESTS, REGIONS, regionDistance, STATUS, JOB_FIELDS, MAJOR_FIELDS, FREE_MAIL })');
+  ';({ INTERESTS, REGIONS, regionDistance, STATUS, JOB_FIELDS, MAJOR_FIELDS, FREE_MAIL, PERSONALITY, MBTI_TYPES, BODY_TYPES, DRINKING, SMOKING, MAX_PERSONALITY })');
 
 const LEGAL = {
   company: env.COMPANY_NAME || '', ceo: env.COMPANY_CEO || '', bizNo: env.COMPANY_BIZ_NO || '',
@@ -125,7 +125,27 @@ function cleanProfile(p, { partial = false } = {}) {
   }
   if (has('bio')) { o.bio = str(p.bio, 300); if (o.bio.length < 10) throw bad('자기소개를 10자 이상 써 주세요.'); }
   if (has('prompt')) o.prompt = str(p.prompt, 40) || null;
+  if (has('details')) o.details = JSON.stringify(cleanDetails(p.details));
   return o;
+}
+// 성격·MBTI·체형·몸무게·음주·흡연: 모두 선택, 정해진 목록 안에서만
+function cleanDetails(d) {
+  d = d && typeof d === 'object' ? d : {};
+  const one = (v, list) => (list.includes(v) ? v : '');
+  const personality = Array.isArray(d.personality) ? [...new Set(d.personality.filter(x => SHARED.PERSONALITY.includes(x)))].slice(0, SHARED.MAX_PERSONALITY) : [];
+  let weight = null;
+  if (d.weight !== null && d.weight !== '' && d.weight !== undefined) {
+    weight = Math.round(+d.weight);
+    if (!(weight >= 30 && weight <= 200)) throw bad('몸무게는 30~200kg 사이로 입력해 주세요.');
+  }
+  return { personality, mbti: one(d.mbti, SHARED.MBTI_TYPES), body: one(d.body, SHARED.BODY_TYPES), weight, weightPublic: d.weightPublic !== false, drink: one(d.drink, SHARED.DRINKING), smoke: one(d.smoke, SHARED.SMOKING) };
+}
+const parseDetails = u => { try { return JSON.parse(u.details || '{}'); } catch { return {}; } };
+// 다른 사람에게는 공개하지 않은 몸무게를 빼고 보여 줘요
+function publicDetails(u) {
+  const d = parseDetails(u);
+  if (!d.weightPublic) { delete d.weight; }
+  return d;
 }
 function emailError(email, status) {
   const m = /^[^\s@]+@([a-z0-9-]+(\.[a-z0-9-]+)+)$/i.exec(String(email || '').trim());
@@ -167,7 +187,7 @@ function meJSON(u) {
   return {
     id: u.id, name: u.nickname, birth: u.birth, age: calcAge(u.birth), gender: u.gender, interestedIn: u.interested_in,
     region: u.region, status: u.status, field: u.field, job: u.job, height: u.height, interests: JSON.parse(u.interests),
-    bio: u.bio, prompt: { q: '요즘 빠져 있는 것', a: u.prompt || '' }, photos: JSON.parse(u.photos).map(n => '/api/photos/' + n),
+    bio: u.bio, prompt: { q: '요즘 빠져 있는 것', a: u.prompt || '' }, details: parseDetails(u), photos: JSON.parse(u.photos).map(n => '/api/photos/' + n),
     verified: u.verified_type ? { type: u.verified_type, domain: u.org_domain, at: u.verified_at } : null,
     avoidKnown: u.same_org_ok !== 1, marketing: !!u.marketing, ads: !!u.ads, nightAds: !!u.night_ads, joinedAt: u.created_at,
   };
@@ -176,7 +196,7 @@ function meJSON(u) {
 function personJSON(u, me) {
   return {
     id: u.id, name: u.nickname, age: calcAge(u.birth), gender: u.gender, region: u.region, dist: distKm(me.region, u.region),
-    status: u.status, field: u.field, job: u.job, height: u.height, interests: JSON.parse(u.interests), bio: u.bio,
+    status: u.status, field: u.field, job: u.job, height: u.height, interests: JSON.parse(u.interests), bio: u.bio, details: publicDetails(u),
     prompt: u.prompt ? { q: '요즘 빠져 있는 것', a: u.prompt } : null, photos: JSON.parse(u.photos).map(n => '/api/photos/' + n),
     verified: !!u.verified_type, hue: hue(u.id), emoji: u.gender === 'M' ? '🙂' : '😊',
   };
@@ -378,10 +398,10 @@ route('POST', '/api/signup', ({ req, res, body }) => {
   const id = 'u_' + rid(12), t = now();
   tx(db, () => {
     if (db.prepare('SELECT 1 FROM users WHERE ci_hash = ?').get(idt.ci_hash)) throw new HttpError(409, '이미 가입한 분이에요. 로그인해 주세요.');
-    db.prepare(`INSERT INTO users (id, ci_hash, birth, gender, nickname, interested_in, region, status, field, job, height, interests, bio, prompt, photos,
+    db.prepare(`INSERT INTO users (id, ci_hash, birth, gender, nickname, interested_in, region, status, field, job, height, interests, bio, prompt, details, photos,
       verified_type, org_domain, verified_at, same_org_ok, marketing, ads, night_ads, created_at, updated_at, last_seen)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, idt.ci_hash, idt.birth, idt.gender, o.nickname, o.interested_in, o.region, o.status, o.field, o.job, o.height, o.interests, o.bio, null, JSON.stringify(photos),
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, idt.ci_hash, idt.birth, idt.gender, o.nickname, o.interested_in, o.region, o.status, o.field, o.job, o.height, o.interests, o.bio, null, o.details, JSON.stringify(photos),
       mail ? mail.status : null, mail ? mail.domain : null, mail ? t : null, mail && body.sameOrgOk === true ? 1 : 0,
       agree.marketing ? 1 : 0, agree.ads ? 1 : 0, agree.ads && agree.nightAds ? 1 : 0, t, t, t);
     recordConsents(id, agree, [...REQUIRED_CONSENTS, ...OPTIONAL_CONSENTS]);
@@ -398,7 +418,7 @@ route('GET', '/api/discover', ({ req }) => discover(needUser(req)));
 route('PATCH', '/api/me', ({ req, body }) => {
   const me = needUser(req);
   const p = { ...body, _status: body.status || me.status };
-  const keys = ['nickname', 'interestedIn', 'status', 'field', 'job', 'region', 'height', 'interests', 'bio', 'prompt'].filter(k => k in body);
+  const keys = ['nickname', 'interestedIn', 'status', 'field', 'job', 'region', 'height', 'interests', 'bio', 'prompt', 'details'].filter(k => k in body);
   const o = cleanProfile(Object.fromEntries([...keys.map(k => [k, p[k]]), ['_status', p._status]]), { partial: true });
   delete o._status;
   if ('status' in o && !('field' in o)) {
@@ -755,7 +775,7 @@ route('GET', '/api/admin/users/:id', ({ req, params }) => {
   const nick = id => (db.prepare('SELECT nickname FROM users WHERE id = ?').get(id) || {}).nickname || '(탈퇴)';
   return {
     ...adminUserRow(u),
-    interestedIn: u.interested_in, height: u.height, interests: JSON.parse(u.interests), bio: u.bio, prompt: u.prompt || '',
+    interestedIn: u.interested_in, height: u.height, interests: JSON.parse(u.interests), bio: u.bio, prompt: u.prompt || '', details: parseDetails(u),
     photoFiles: JSON.parse(u.photos), orgDomain: u.org_domain, sameOrgOk: u.same_org_ok, verifiedAt: u.verified_at,
     marketing: !!u.marketing, ads: !!u.ads, nightAds: !!u.night_ads,
     counts: {

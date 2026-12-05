@@ -617,12 +617,64 @@ function renderNotFound() {
   $app.innerHTML = `<div class="landing"><div class="empty">${emptyIcon('compass')}<h1>페이지를 찾을 수 없어요</h1><p>주소가 바뀌었거나 없는 페이지예요.</p><a class="btn btn-primary" href="#/">홈으로</a></div></div>`;
 }
 
+/* ================= 나를 더 소개하는 항목 (성격·MBTI·체형·몸무게·음주·흡연) ================= */
+const det = x => ({ ...emptyDetails(), ...(x || {}), personality: [...((x && x.personality) || [])] });
+function detailsError(v) {
+  if (v.weight !== null && v.weight !== '' && (+v.weight < 30 || +v.weight > 200)) return '몸무게는 30~200kg 사이로 입력해 주세요.';
+  return '';
+}
+const pickRow = (name, label, list, value) => `<div class="field" role="radiogroup" aria-labelledby="lb-${name}"><span class="label" id="lb-${name}">${label} <span class="opt">(선택)</span></span>
+  <div class="chips">${list.map(o => `<button type="button" class="chip" role="radio" aria-checked="${value === o}" aria-pressed="${value === o}" data-pick="${name}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
+function aboutFields(px, v) {
+  return `
+    <div class="field"><span class="label">성격 <span class="opt" id="${px}-pc">(최대 ${MAX_PERSONALITY}개 · ${v.personality.length}개 선택)</span></span>
+      <div class="chips">${PERSONALITY.map(t => `<button type="button" class="chip" aria-pressed="${v.personality.includes(t)}" data-pers="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
+    <div class="field"><label for="${px}-mbti">MBTI <span class="opt">(선택)</span></label><select class="input" id="${px}-mbti"><option value="">선택 안 함</option>${MBTI_TYPES.map(m => `<option ${v.mbti === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
+    ${pickRow(px + '-body', '체형', BODY_TYPES, v.body)}
+    <div class="field"><label for="${px}-weight">몸무게 <span class="opt">(선택)</span></label>
+      <div class="unit-input"><input class="input" id="${px}-weight" type="number" inputmode="numeric" min="30" max="200" placeholder="숫자만" value="${v.weight ?? ''}"><span>kg</span></div>
+      <div class="row-item compact"><label for="${px}-wpub">프로필에 몸무게 보이기</label><span class="switch"><input type="checkbox" role="switch" id="${px}-wpub" ${v.weightPublic ? 'checked' : ''}><span></span></span></div>
+      <div class="hint">끄면 상대에게는 보이지 않아요. 체형만 보여 줘도 충분해요.</div></div>
+    ${pickRow(px + '-drink', '음주', DRINKING, v.drink)}
+    ${pickRow(px + '-smoke', '흡연', SMOKING, v.smoke)}`;
+}
+function bindAbout(root, px, v, onChange = () => {}) {
+  const cnt = root.querySelector(`#${px}-pc`);
+  root.querySelectorAll('[data-pers]').forEach(c => c.onclick = () => {
+    const t = c.dataset.pers, on = v.personality.includes(t);
+    if (!on && v.personality.length >= MAX_PERSONALITY) { toast(`성격은 ${MAX_PERSONALITY}개까지 고를 수 있어요.`); return; }
+    v.personality = on ? v.personality.filter(x => x !== t) : [...v.personality, t];
+    c.setAttribute('aria-pressed', String(!on));
+    cnt.textContent = `(최대 ${MAX_PERSONALITY}개 · ${v.personality.length}개 선택)`;
+    onChange();
+  });
+  const key = { [px + '-body']: 'body', [px + '-drink']: 'drink', [px + '-smoke']: 'smoke' };
+  root.querySelectorAll('[data-pick]').forEach(c => c.onclick = () => {
+    const k = key[c.dataset.pick], val = c.dataset.v;
+    v[k] = v[k] === val ? '' : val; // 한 번 더 누르면 선택 취소
+    root.querySelectorAll(`[data-pick="${c.dataset.pick}"]`).forEach(b => { const on = b.dataset.v === v[k]; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-checked', String(on)); });
+    onChange();
+  });
+  root.querySelector(`#${px}-mbti`).onchange = e => { v.mbti = e.target.value; onChange(); };
+  root.querySelector(`#${px}-weight`).oninput = e => { v.weight = e.target.value === '' ? null : e.target.value; onChange(); };
+  root.querySelector(`#${px}-wpub`).onchange = e => { v.weightPublic = e.target.checked; onChange(); };
+}
+const cleanDetails = v => ({ ...v, weight: v.weight === null || v.weight === '' ? null : Math.round(+v.weight) });
+// 상세 화면용: 성격 태그 + 정보 줄 (몸무게는 공개한 경우나 내 프로필에서만)
+function detailsKV(p, mine = false) {
+  const d = det(p.details);
+  const rows = [['MBTI', d.mbti], ['체형', d.body], ['몸무게', d.weight && (mine || d.weightPublic) ? `${d.weight}kg${mine && !d.weightPublic ? ' (나만 보기)' : ''}` : ''], ['음주', d.drink], ['흡연', d.smoke]].filter(r => r[1]);
+  return rows.map(([k, val]) => `<dt>${k}</dt><dd>${esc(val)}</dd>`).join('');
+}
+const personalityTags = p => { const d = det(p.details); return d.personality.length ? `<div class="pers-tags">${d.personality.map(t => `<span class="pers">${esc(t)}</span>`).join('')}</div>` : ''; };
+
 /* ================= 가입 ================= */
-const STEPS = ['agree', 'identity', 'basic', 'more', 'verify', 'interests', 'intro'];
+const STEPS = ['agree', 'identity', 'basic', 'more', 'verify', 'interests', 'about', 'intro'];
 let obStep = 0;
 function draft() {
   if (state.draft && !('identity' in state.draft)) state.draft.identity = null;
-  if (!state.draft) state.draft = { agree: {}, identity: null, nickname: '', birth: '', gender: '', interestedIn: '', region: '', status: '', field: '', job: '', height: '', verified: null, avoidKnown: null, interests: [], bio: '', photos: [] };
+  if (state.draft && !state.draft.details) state.draft.details = emptyDetails();
+  if (!state.draft) state.draft = { agree: {}, identity: null, nickname: '', birth: '', gender: '', interestedIn: '', region: '', status: '', field: '', job: '', height: '', verified: null, avoidKnown: null, interests: [], details: emptyDetails(), bio: '', photos: [] };
   return state.draft;
 }
 function stepError(step, d) {
@@ -651,6 +703,8 @@ function stepError(step, d) {
     case 'interests':
       if (d.interests.length < 3) return `관심사를 ${3 - d.interests.length}개 더 골라 주세요.`;
       return '';
+    case 'about':
+      return detailsError(d.details);
     case 'intro':
       if (d.bio.trim().length < 10) return `자기소개를 ${10 - d.bio.trim().length}자 더 써 주세요.`;
       return '';
@@ -712,6 +766,9 @@ function renderSignup() {
     body = `<h2>무엇을 좋아하세요?</h2><p class="lead">3~10개를 골라 주세요. 겹치는 관심사가 많은 사람을 먼저 보여 드려요.</p>
       <div class="chip-count" id="chip-count" aria-live="polite">${d.interests.length}/10개 선택</div>
       <div class="chips">${INTERESTS.map(t => `<button type="button" class="chip" aria-pressed="${d.interests.includes(t)}" data-t="${t}">${t}</button>`).join('')}</div>`;
+  } else if (step === 'about') {
+    body = `<h2>나를 조금 더<br>알려 주세요</h2><p class="lead">모두 선택이에요. 채울수록 잘 맞는 사람을 만나기 쉬워요. 나중에 프로필 수정에서 바꿀 수 있어요.</p>
+      ${aboutFields('f', d.details)}`;
   } else {
     body = `<h2>마지막이에요!</h2><p class="lead">사진은 나중에 올려도 돼요. 소개는 짧아도 진심이 담기면 충분해요.</p>
       <div class="field"><span class="label">사진 <span class="opt">(선택, 최대 3장)</span></span>${photoGrid(d.photos)}</div>
@@ -853,6 +910,8 @@ function bindSignup(step, d) {
       count.textContent = `${d.interests.length}/10개 선택`;
       refresh();
     });
+  } else if (step === 'about') {
+    bindAbout($app, 'f', d.details, () => { save(); refresh(); });
   } else {
     const bio = $app.querySelector('#f-bio'), n = $app.querySelector('#bio-n');
     bio.oninput = () => { d.bio = bio.value; n.textContent = bio.value.length; refresh(); };
@@ -870,7 +929,7 @@ async function finishSignup() {
         identityToken: d.identity.token, agree: d.agree,
         emailTicket: d.verified && d.verified.ticket, sameOrgOk: d.avoidKnown === false,
         profile: { nickname: d.nickname, interestedIn: d.interestedIn, status: d.status, field: d.field, job: d.job, region: d.region,
-          height: d.height === '' ? null : d.height, interests: d.interests, bio: d.bio, photos: d.photos },
+          height: d.height === '' ? null : d.height, interests: d.interests, details: cleanDetails(d.details), bio: d.bio, photos: d.photos },
       });
       applyServer(r); startEvents();
     } catch (e) {
@@ -884,7 +943,7 @@ async function finishSignup() {
     state.user = {
       name: d.nickname.trim(), birth: d.identity.birth, age: calcAge(d.identity.birth), gender: d.identity.gender, interestedIn: d.interestedIn,
       region: d.region, status: d.status, field: d.field, verified: d.verified, avoidKnown: d.avoidKnown !== false,
-      job: d.job.trim(), height: d.height ? +d.height : null, interests: d.interests,
+      job: d.job.trim(), height: d.height ? +d.height : null, interests: d.interests, details: cleanDetails(d.details),
       bio: d.bio.trim(), photos: d.photos, marketing: !!d.agree.marketing, ads: !!d.agree.ads, nightAds: !!(d.agree.ads && d.agree.nightAds), joinedAt: Date.now(),
     };
   }
@@ -1251,7 +1310,8 @@ function openProfileSheet(p, { inChat = false } = {}) {
     <div class="detail-photo" style="${avatarStyle(p)}">${p.photos && p.photos.length ? `<div class="detail-photos">${p.photos.map((u, i) => `<img src="${esc(u)}" alt="${esc(p.name)}님 사진 ${i + 1}">`).join('')}</div>` : `<span class="avatar-face" aria-hidden="true">${initial(p)}</span>`}</div>
     <h2>${esc(p.name)}, ${p.age}${vcheck(p)}</h2>
     ${badges(p, 'light')}
-    <dl class="kv"><dt>${jobLabel(p.status).l}</dt><dd>${esc(p.job)}</dd><dt>${fieldLabel(p.status)}</dt><dd>${esc(p.field)}</dd><dt>지역</dt><dd>${[p.region, distText(p.dist)].filter(Boolean).map(esc).join(' · ')}</dd>${p.height ? `<dt>키</dt><dd>${p.height}cm</dd>` : ''}</dl>
+    <dl class="kv"><dt>${jobLabel(p.status).l}</dt><dd>${esc(p.job)}</dd><dt>${fieldLabel(p.status)}</dt><dd>${esc(p.field)}</dd><dt>지역</dt><dd>${[p.region, distText(p.dist)].filter(Boolean).map(esc).join(' · ')}</dd>${p.height ? `<dt>키</dt><dd>${p.height}cm</dd>` : ''}${detailsKV(p)}</dl>
+    ${det(p.details).personality.length ? `<h3 class="sheet-h3">성격</h3>${personalityTags(p)}` : ''}
     <p>${esc(p.bio)}</p>
     ${p.prompt ? `<div class="prompt-box"><div class="q">${esc(p.prompt.q)}</div><div class="a">${esc(p.prompt.a)}</div></div>` : ''}
     <h3 style="font-size:15px;margin-top:16px">관심사 ${shared.length ? `<span style="color:var(--primary)">· 공통 ${shared.length}개</span>` : ''}</h3>
@@ -1488,6 +1548,8 @@ function completeness(u) {
     [u.bio.length >= 40, '자기소개를 40자 이상 써 보세요'],
     [u.interests.length >= 5, '관심사를 5개 이상 골라 보세요'],
     [!!u.height, '키를 입력해 보세요'],
+    [det(u.details).personality.length > 0, '성격을 골라 보세요'],
+    [!!(det(u.details).body || det(u.details).mbti), '체형이나 MBTI를 채워 보세요'],
     [!!(u.prompt && u.prompt.a), '"요즘 빠져 있는 것"에 답해 보세요'],
   ];
   const done = checks.filter(c => c[0]).length;
@@ -1514,7 +1576,8 @@ function renderProfile() {
     <div class="card-box"><h3>소개</h3><p style="margin:0;white-space:pre-wrap">${esc(u.bio)}</p>
       ${u.prompt && u.prompt.a ? `<div class="prompt-box"><div class="q">요즘 빠져 있는 것</div><div class="a">${esc(u.prompt.a)}</div></div>` : ''}
       <h3 style="margin-top:14px">관심사</h3><div class="tags-dark">${u.interests.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
-      <dl class="kv" style="margin-top:14px"><dt>성별</dt><dd>${genderLabel(u.gender)}</dd>${u.height ? `<dt>키</dt><dd>${u.height}cm</dd>` : ''}<dt>만나고 싶은 상대</dt><dd>${u.interestedIn === 'A' ? '모두' : genderLabel(u.interestedIn)}</dd></dl></div>` });
+      ${det(u.details).personality.length ? `<h3 style="margin-top:14px">성격</h3>${personalityTags(u)}` : ''}
+      <dl class="kv" style="margin-top:14px"><dt>성별</dt><dd>${genderLabel(u.gender)}</dd>${u.height ? `<dt>키</dt><dd>${u.height}cm</dd>` : ''}${detailsKV(u, true)}<dt>만나고 싶은 상대</dt><dd>${u.interestedIn === 'A' ? '모두' : genderLabel(u.interestedIn)}</dd></dl></div>` });
   $app.querySelector('#to-settings').onclick = () => go('settings');
   const vb = $app.querySelector('#do-verify');
   if (vb) vb.onclick = () => openVerifySheet(u.status, async v => {
@@ -1527,7 +1590,7 @@ function renderProfile() {
 function renderEdit() {
   setTitle('프로필 수정');
   const u = state.user;
-  const e = { ...u, photos: [...u.photos], interests: [...u.interests], prompt: { ...(u.prompt || { a: '' }) } };
+  const e = { ...u, photos: [...u.photos], interests: [...u.interests], prompt: { ...(u.prompt || { a: '' }) }, details: det(u.details) };
   const draw = () => {
     shell({ title: '프로필 수정', back: 'profile', body: `
       <div class="field"><span class="label">사진 <span class="opt">(최대 3장, 첫 번째가 대표 사진)</span></span>${photoGrid(e.photos)}</div>
@@ -1545,6 +1608,8 @@ function renderEdit() {
         ${[['F', '여성'], ['M', '남성'], ['A', '모두']].map(([v, l]) => `<input type="radio" name="ei" id="ei-${v}" value="${v}" ${e.interestedIn === v ? 'checked' : ''}><label for="ei-${v}">${l}</label>`).join('')}</div></div>
       <div class="field"><span class="label">관심사 <span class="opt" id="e-cnt">(${e.interests.length}/10)</span></span>
         <div class="chips">${INTERESTS.map(t => `<button type="button" class="chip" aria-pressed="${e.interests.includes(t)}" data-t="${t}">${t}</button>`).join('')}</div></div>
+      <h3 class="edit-sec">나를 더 소개하기</h3>
+      ${aboutFields('e', e.details)}
       <div class="error" id="e-err" role="alert"></div>
       <div style="position:sticky;bottom:0;background:var(--bg);padding:12px 0 calc(8px + env(safe-area-inset-bottom));display:grid;grid-template-columns:1fr 2fr;gap:10px">
         <a class="btn btn-ghost" href="#/profile">취소</a><button class="btn btn-primary" type="button" id="e-save">저장하기</button></div>` });
@@ -1569,21 +1634,22 @@ function renderEdit() {
       c.setAttribute('aria-pressed', String(!on));
       q('#e-cnt').textContent = `(${e.interests.length}/10)`;
     });
+    bindAbout($app, 'e', e.details);
     bindPhotos($app, e.photos, () => { const y = window.scrollY; draw(); window.scrollTo(0, y); });
     q('#e-save').onclick = async () => {
       const err = stepError('basic', { nickname: e.name, interestedIn: e.interestedIn })
         || stepError('more', { status: e.status, field: e.field, region: e.region, job: e.job, height: e.height ?? '' })
-        || stepError('interests', e) || stepError('intro', e);
+        || stepError('interests', e) || detailsError(e.details) || stepError('intro', e);
       if (err) { q('#e-err').textContent = err; q('#e-err').scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
       if (SERVER) {
         const btn = q('#e-save'); btn.disabled = true; btn.textContent = '저장하는 중…';
         const r = await act(() => api('PATCH', '/api/me', { nickname: e.name, bio: e.bio, job: e.job, region: e.region, height: e.height ? +e.height : null,
-          interestedIn: e.interestedIn, interests: e.interests, photos: e.photos, prompt: e.prompt.a, status: e.status, field: e.field }));
+          interestedIn: e.interestedIn, interests: e.interests, photos: e.photos, prompt: e.prompt.a, status: e.status, field: e.field, details: cleanDetails(e.details) }));
         if (!r) { btn.disabled = false; btn.textContent = '저장하기'; return; }
         applyServer(r);
       } else {
         state.user = { ...u, name: e.name.trim(), bio: e.bio.trim(), job: e.job.trim(), region: e.region, height: e.height ? +e.height : null,
-          interestedIn: e.interestedIn, interests: e.interests, photos: e.photos, prompt: { q: '요즘 빠져 있는 것', a: e.prompt.a.trim() },
+          interestedIn: e.interestedIn, interests: e.interests, photos: e.photos, prompt: { q: '요즘 빠져 있는 것', a: e.prompt.a.trim() }, details: cleanDetails(e.details),
           status: e.status, field: e.field, verified: e.status === u.status ? u.verified : null };
       }
       save(); go('profile');

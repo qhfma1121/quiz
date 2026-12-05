@@ -92,6 +92,16 @@ function regionDistance(r1, r2) {
   return Math.max(1, Math.round(2 * 6371 * Math.asin(Math.sqrt(h))));
 }
 
+// 나를 더 소개하는 항목 (모두 선택)
+const PERSONALITY = ['다정한', '유쾌한', '차분한', '활발한', '솔직한', '배려심 깊은', '진지한', '엉뚱한', '긍정적인', '섬세한',
+  '털털한', '계획적인', '즉흥적인', '애교 많은', '듬직한', '호기심 많은', '낯을 가리는', '리더십 있는'];
+const MBTI_TYPES = ['ISTJ', 'ISFJ', 'INFJ', 'INTJ', 'ISTP', 'ISFP', 'INFP', 'INTP', 'ESTP', 'ESFP', 'ENFP', 'ENTP', 'ESTJ', 'ESFJ', 'ENFJ', 'ENTJ'];
+const BODY_TYPES = ['마른', '슬림', '보통', '약간 통통', '통통', '탄탄한', '근육질'];
+const DRINKING = ['안 마셔요', '가끔 마셔요', '자주 마셔요'];
+const SMOKING = ['비흡연', '가끔 피워요', '흡연', '전자담배'];
+const MAX_PERSONALITY = 3;
+const emptyDetails = () => ({ personality: [], mbti: '', body: '', weight: null, weightPublic: true, drink: '', smoke: '' });
+
 const PROFILES = [
   { id: 'p1', name: '서연', age: 27, gender: 'F', region: '서울 마포구', dist: 3, job: 'UX 디자이너', height: 164,
     interests: ['전시회', '카페투어', '사진', '여행'], emoji: '🎨', hue: 340, likesYou: true,
@@ -221,4 +231,31 @@ const SAME_ORG_OK = { p9: false, m1: false };
 PROFILES.forEach(p => {
   const [status, field, verified, orgDomain] = PROFILE_META[p.id];
   Object.assign(p, { status, field, verified, orgDomain: orgDomain || null, sameOrgOk: SAME_ORG_OK[p.id] !== false });
+});
+// 체험판 예시 프로필의 성격·MBTI·체형·몸무게(공개 여부)·음주·흡연
+const PROFILE_DETAILS = {
+  p1: [['섬세한', '호기심 많은', '다정한'], 'INFP', '슬림', null, '가끔 마셔요', '비흡연'],
+  p2: [['활발한', '긍정적인', '유쾌한'], 'ENFP', '탄탄한', 52, '자주 마셔요', '비흡연'],
+  p3: [['차분한', '배려심 깊은'], 'ISFJ', '보통', null, '가끔 마셔요', '비흡연'],
+  p4: [['계획적인', '진지한', '솔직한'], 'ESTJ', '슬림', null, '가끔 마셔요', '비흡연'],
+  p5: [['털털한', '유쾌한'], 'ESFP', '보통', 55, '자주 마셔요', '비흡연'],
+  p6: [['다정한', '긍정적인'], 'ENFJ', '보통', null, '안 마셔요', '비흡연'],
+  p7: [['호기심 많은', '차분한'], 'INTJ', '마른', null, '가끔 마셔요', '비흡연'],
+  p8: [['엉뚱한', '활발한', '애교 많은'], 'ENTP', '슬림', 48, '가끔 마셔요', '비흡연'],
+  p9: [['솔직한', '리더십 있는'], 'ENTJ', '보통', null, '자주 마셔요', '비흡연'],
+  p10: [['낯을 가리는', '섬세한'], 'INFJ', '보통', null, '안 마셔요', '비흡연'],
+  m1: [['계획적인', '차분한', '듬직한'], 'ISTJ', '보통', 72, '가끔 마셔요', '비흡연'],
+  m2: [['진지한', '배려심 깊은'], 'INTJ', '탄탄한', null, '가끔 마셔요', '비흡연'],
+  m3: [['유쾌한', '털털한', '즉흥적인'], 'ESFP', '약간 통통', null, '자주 마셔요', '전자담배'],
+  m4: [['솔직한', '듬직한'], 'ESTJ', '근육질', 80, '가끔 마셔요', '비흡연'],
+  m5: [['엉뚱한', '섬세한'], 'INFP', '마른', null, '가끔 마셔요', '비흡연'],
+  m6: [['차분한', '다정한'], 'ISFJ', '보통', null, '안 마셔요', '비흡연'],
+  m7: [['활발한', '유쾌한'], 'ESTP', '탄탄한', 75, '자주 마셔요', '흡연'],
+  m8: [['긍정적인', '즉흥적인'], 'ENFP', '근육질', null, '가끔 마셔요', '가끔 피워요'],
+  m9: [['호기심 많은', '낯을 가리는'], 'INTP', '슬림', 65, '가끔 마셔요', '비흡연'],
+  m10: [['다정한', '엉뚱한', '애교 많은'], 'ISFP', '보통', null, '가끔 마셔요', '비흡연'],
+};
+PROFILES.forEach(p => {
+  const [personality, mbti, body, weight, drink, smoke] = PROFILE_DETAILS[p.id] || [[], '', '', null, '', ''];
+  p.details = { personality, mbti, body, weight, weightPublic: weight != null, drink, smoke };
 });

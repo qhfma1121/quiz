@@ -27,6 +27,7 @@ function open(dataDir) {
       interests TEXT NOT NULL,          -- JSON 배열
       bio TEXT NOT NULL,
       prompt TEXT,
+      details TEXT NOT NULL DEFAULT '{}', -- 성격·MBTI·체형·몸무게(공개 여부)·음주·흡연 (모두 선택)
       photos TEXT NOT NULL DEFAULT '[]',-- JSON 배열(파일 이름)
       verified_type TEXT,               -- student / worker
       org_domain TEXT,                  -- 인증한 메일 도메인 (화면에 공개하지 않음)
@@ -156,7 +157,8 @@ function open(dataDir) {
       at INTEGER NOT NULL
     );
   `);
-  // 예전 DB 에 운영자 칸 추가
+  // 예전 DB 에 새 칸 추가
+  if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'details')) db.exec("ALTER TABLE users ADD COLUMN details TEXT NOT NULL DEFAULT '{}'");
   const cols = db.prepare('PRAGMA table_info(admin_logs)').all().map(c => c.name);
   if (!cols.includes('admin_id')) db.exec('ALTER TABLE admin_logs ADD COLUMN admin_id TEXT');
   return db;
