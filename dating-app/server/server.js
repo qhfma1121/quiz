@@ -39,7 +39,7 @@ const db = open(DATA_DIR);
 
 // 사이트와 같은 목록(관심사·지역·직종 등)을 쓰기 위해 site/data.js 를 읽어요
 const SHARED = vm.runInNewContext(fs.readFileSync(path.join(SITE_DIR, 'data.js'), 'utf8') +
-  ';({ INTERESTS, REGIONS, REGION_COORDS, STATUS, JOB_FIELDS, MAJOR_FIELDS, FREE_MAIL })');
+  ';({ INTERESTS, REGIONS, regionDistance, STATUS, JOB_FIELDS, MAJOR_FIELDS, FREE_MAIL })');
 
 const LEGAL = {
   company: env.COMPANY_NAME || '', ceo: env.COMPANY_CEO || '', bizNo: env.COMPANY_BIZ_NO || '',
@@ -71,15 +71,7 @@ function calcAge(birth) {
   if (m < 0 || (m === 0 && t.getUTCDate() < new Date(b.getTime() + 9 * 3600e3).getUTCDate())) age--;
   return age;
 }
-function distKm(r1, r2) {
-  if (r1 === r2 && SHARED.REGION_COORDS[r1]) return 1;
-  const a = SHARED.REGION_COORDS[r1], b = SHARED.REGION_COORDS[r2];
-  if (!a || !b) return null;
-  const R = 6371, rad = Math.PI / 180;
-  const dLa = (b[0] - a[0]) * rad, dLo = (b[1] - a[1]) * rad;
-  const h = Math.sin(dLa / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLo / 2) ** 2;
-  return Math.max(1, Math.round(2 * R * Math.asin(Math.sqrt(h))));
-}
+const distKm = (r1, r2) => SHARED.regionDistance(r1, r2);
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const bad = msg => new HttpError(400, msg);
 

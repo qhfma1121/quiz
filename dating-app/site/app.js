@@ -125,6 +125,36 @@ function badges(p, cls = '') {
 }
 const vcheck = p => (p.verified ? ' <span class="vcheck" title="인증된 사용자" aria-label="인증됨">✓</span>' : '');
 function genderLabel(g) { return { M: '남성', F: '여성', X: '기타' }[g] || ''; }
+// 지역 고르기: 시·도 → 시·군·구 (값은 '서울 강남구' 형식)
+function splitRegion(r) {
+  const i = (r || '').indexOf(' ');
+  const sido = i > 0 ? r.slice(0, i) : '', gu = i > 0 ? r.slice(i + 1) : '';
+  return REGION_TREE[sido] && REGION_TREE[sido].includes(gu) ? { sido, gu } : { sido: REGION_TREE[sido] ? sido : '', gu: '' };
+}
+function guOptions(sido, gu) {
+  return `<option value="">${sido ? '시·군·구 선택' : '시·도를 먼저 골라 주세요'}</option>` + (REGION_TREE[sido] || []).map(g => `<option ${g === gu ? 'selected' : ''}>${g}</option>`).join('');
+}
+function regionPicker(prefix, value, label) {
+  const { sido, gu } = splitRegion(value);
+  return `<div class="field" role="group" aria-labelledby="${prefix}-rg-l"><span class="label" id="${prefix}-rg-l">${label}</span>
+    <div class="region-row">
+      <label class="sr-only" for="${prefix}-sido">시·도</label>
+      <select class="input" id="${prefix}-sido"><option value="">시·도 선택</option>${Object.keys(REGION_TREE).map(k => `<option ${k === sido ? 'selected' : ''}>${k}</option>`).join('')}</select>
+      <label class="sr-only" for="${prefix}-gu">시·군·구</label>
+      <select class="input" id="${prefix}-gu" ${sido ? '' : 'disabled'}>${guOptions(sido, gu)}</select>
+    </div></div>`;
+}
+function bindRegion(root, prefix, onChange) {
+  const sd = root.querySelector('#' + prefix + '-sido'), gu = root.querySelector('#' + prefix + '-gu');
+  sd.onchange = () => {
+    const list = REGION_TREE[sd.value] || [];
+    gu.innerHTML = guOptions(sd.value, list.length === 1 ? list[0] : '');
+    gu.disabled = !sd.value;
+    onChange(list.length === 1 ? `${sd.value} ${list[0]}` : '');
+    if (list.length > 1) gu.focus();
+  };
+  gu.onchange = () => onChange(gu.value ? `${sd.value} ${gu.value}` : '');
+}
 const today = () => new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
 const legalInfo = () => (SERVER && SERVER.legal) || {};
 
@@ -586,7 +616,7 @@ function stepError(step, d) {
       if (!d.status) return '지금 무엇을 하고 있는지 골라 주세요.';
       if (!d.field) return `${josa(fieldLabel(d.status), '을/를')} 선택해 주세요.`;
       if (!d.job.trim()) return `${josa(jobLabel(d.status).l, '을/를')} 입력해 주세요. (${jobLabel(d.status).ph})`;
-      if (!d.region) return '사는 지역을 선택해 주세요.';
+      if (!REGIONS.includes(d.region)) return '사는 지역을 시·도, 시·군·구 순서로 골라 주세요.';
       if (d.height !== '' && (+d.height < 120 || +d.height > 230)) return '키는 120~230cm 사이로 입력해 주세요.';
       return '';
     case 'interests':
@@ -635,7 +665,7 @@ function renderSignup() {
       ${d.status ? `
       <div class="field"><label for="f-field">${fieldLabel(d.status)}</label><select class="input" id="f-field"><option value="">선택해 주세요</option>${fieldOptions(d.status).map(o => `<option ${d.field === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
       <div class="field"><label for="f-job">${jl.l}</label><input class="input" id="f-job" maxlength="20" placeholder="${jl.ph}" value="${esc(d.job)}"><div class="hint">프로필에 이대로 보여요.</div></div>` : ''}
-      <div class="field"><label for="f-region">사는 지역</label><select class="input" id="f-region"><option value="">선택해 주세요</option>${REGIONS.map(r => `<option ${d.region === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+      ${regionPicker('f', d.region, '사는 지역')}
       <div class="field"><label for="f-height">키 <span class="opt">(선택)</span></label><input class="input" id="f-height" type="number" inputmode="numeric" min="120" max="230" placeholder="cm" value="${esc(d.height)}"></div>`;
   } else if (step === 'verify') {
     const kind = d.status === 'student' ? '학교' : '회사';
@@ -772,8 +802,8 @@ function bindSignup(step, d) {
       save(); renderSignup();
       const f = $app.querySelector('#f-field'); f && f.focus();
     });
-    const r = $app.querySelector('#f-region'), f = $app.querySelector('#f-field'), j = $app.querySelector('#f-job'), h = $app.querySelector('#f-height');
-    r.onchange = () => { d.region = r.value; refresh(); };
+    const f = $app.querySelector('#f-field'), j = $app.querySelector('#f-job'), h = $app.querySelector('#f-height');
+    bindRegion($app, 'f', v => { d.region = v; refresh(); });
     if (f) f.onchange = () => { d.field = f.value; refresh(); };
     if (j) j.oninput = () => { d.job = j.value; refresh(); };
     h.oninput = () => { d.height = h.value; refresh(); };
@@ -1474,7 +1504,7 @@ function renderEdit() {
         ${u.verified && e.status !== u.status ? '<div class="error">신분을 바꾸면 인증 배지가 사라지고 다시 인증해야 해요.</div>' : ''}</div>
       <div class="field"><label for="e-field">${fieldLabel(e.status)}</label><select class="input" id="e-field"><option value="">선택해 주세요</option>${fieldOptions(e.status).map(o => `<option ${e.field === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
       <div class="field"><label for="e-job">${jobLabel(e.status).l}</label><input class="input" id="e-job" maxlength="20" placeholder="${jobLabel(e.status).ph}" value="${esc(e.job)}"></div>
-      <div class="field"><label for="e-region">지역</label><select class="input" id="e-region">${REGIONS.map(r => `<option ${e.region === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+      ${regionPicker('e', e.region, '지역')}
       <div class="field"><label for="e-height">키 <span class="opt">(선택)</span></label><input class="input" id="e-height" type="number" inputmode="numeric" min="120" max="230" placeholder="cm" value="${e.height || ''}"></div>
       <div class="field" role="radiogroup" aria-labelledby="lb-ei"><span class="label" id="lb-ei">만나고 싶은 상대</span><div class="seg">
         ${[['F', '여성'], ['M', '남성'], ['A', '모두']].map(([v, l]) => `<input type="radio" name="ei" id="ei-${v}" value="${v}" ${e.interestedIn === v ? 'checked' : ''}><label for="ei-${v}">${l}</label>`).join('')}</div></div>
@@ -1494,7 +1524,7 @@ function renderEdit() {
       if (!fieldOptions(e.status).includes(e.field)) e.field = '';
       const y = window.scrollY; draw(); window.scrollTo(0, y);
     });
-    q('#e-region').onchange = ev => e.region = ev.target.value;
+    bindRegion($app, 'e', v => { e.region = v; });
     q('#e-height').oninput = ev => e.height = ev.target.value;
     $app.querySelectorAll('input[name=ei]').forEach(r => r.onchange = () => e.interestedIn = r.value);
     $app.querySelectorAll('.chip').forEach(c => c.onclick = () => {
