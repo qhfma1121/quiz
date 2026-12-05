@@ -15,6 +15,7 @@ const vm = require('node:vm');
 const { open, tx } = require('./db');
 const identity = require('./identity');
 const mailer = require('./mailer');
+const A = require('./adminAuth');
 
 /* ---------------- 설정 ---------------- */
 loadDotEnv(path.join(__dirname, '.env'));
@@ -86,6 +87,7 @@ setInterval(() => { const t = now(); for (const [k, b] of buckets) if (b.reset <
 setInterval(() => {
   const t = now();
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(t);
+  db.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').run(t);
   db.prepare('DELETE FROM identities WHERE expires_at < ?').run(t);
   db.prepare('DELETE FROM email_codes WHERE expires_at < ?').run(t);
   db.prepare('DELETE FROM identity_requests WHERE created_at < ?').run(t - 3600e3);
@@ -534,14 +536,171 @@ route('POST', '/api/reports', ({ req, body }) => {
   return { ok: true };
 });
 
-// 운영자용 — 대시보드·회원·신고 관리 (ADMIN_TOKEN 이 있을 때만, 모든 조회·처리는 admin_logs 에 기록)
-function needAdmin(req, action, target) {
-  const ip = clientIp(req);
-  const t = String(req.headers.authorization || '').replace(/^Bearer /, '');
-  const ok = env.ADMIN_TOKEN && env.ADMIN_TOKEN.length >= 24 && crypto.timingSafeEqual(Buffer.from(sha(t)), Buffer.from(sha(env.ADMIN_TOKEN)));
-  if (!ok) { limit('adm:' + ip, 10, 15 * 60e3); throw new HttpError(404, '없는 주소예요.'); }
-  if (action) db.prepare('INSERT INTO admin_logs (ip, action, target, at) VALUES (?, ?, ?, ?)').run(ip, action, target == null ? null : String(target), now());
+// 운영자용 — 계정 로그인(아이디·비밀번호·2단계 인증)과 권한. 모든 조회·처리는 admin_logs 에 운영자와 함께 기록해요.
+const ADMIN_HOURS = 12;
+const adminCookie = (req, token, maxAge) => `asid=${token}; Path=/api/admin; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
+function adminLog(req, adminId, action, target) {
+  db.prepare('INSERT INTO admin_logs (ip, action, target, at, admin_id) VALUES (?, ?, ?, ?, ?)').run(clientIp(req), action, target == null ? null : String(target), now(), adminId || null);
 }
+function currentAdmin(req) {
+  const t = parseCookies(req).asid;
+  if (!t) return null;
+  const s = db.prepare('SELECT admin_id FROM admin_sessions WHERE token_hash = ? AND expires_at > ?').get(sha(t), now());
+  if (!s) return null;
+  return db.prepare('SELECT * FROM admins WHERE id = ? AND disabled = 0').get(s.admin_id) || null;
+}
+function needAdmin(req, perm, action, target) {
+  const a = currentAdmin(req);
+  if (!a) throw new HttpError(401, '다시 로그인해 주세요.');
+  if (perm && !A.can(a.role, perm)) throw new HttpError(403, '이 작업을 할 권한이 없어요.');
+  if (action) adminLog(req, a.id, action, target);
+  return a;
+}
+function startAdminSession(req, res, admin) {
+  const token = rid(32);
+  db.prepare('INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha(token), admin.id, now(), now() + ADMIN_HOURS * 3600e3);
+  db.prepare('UPDATE admins SET last_login = ? WHERE id = ?').run(now(), admin.id);
+  res.setHeader('Set-Cookie', adminCookie(req, token, ADMIN_HOURS * 3600));
+}
+const adminJSON = a => ({ id: a.id, username: a.username, role: a.role, roleLabel: A.ROLES[a.role].label, perms: A.ROLES[a.role].can, totp: !!a.totp_enabled });
+const USERNAME_RE = /^[a-z0-9_.-]{3,20}$/;
+const adminCount = () => db.prepare('SELECT COUNT(*) n FROM admins').get().n;
+const ownerCount = () => db.prepare("SELECT COUNT(*) n FROM admins WHERE role = 'owner' AND disabled = 0").get().n;
+const setupKeyOk = key => !!env.ADMIN_TOKEN && env.ADMIN_TOKEN.length >= 24 && crypto.timingSafeEqual(Buffer.from(sha(String(key || ''))), Buffer.from(sha(env.ADMIN_TOKEN)));
+
+route('GET', '/api/admin/status', () => ({ needsSetup: adminCount() === 0, setupReady: !!env.ADMIN_TOKEN && env.ADMIN_TOKEN.length >= 24 }));
+// 처음 한 번: 서버 설정의 ADMIN_TOKEN(설치 키)으로 최고 관리자 계정을 만들어요
+route('POST', '/api/admin/setup', ({ req, res, body }) => {
+  limit('as:' + clientIp(req), 10, 15 * 60e3);
+  if (adminCount() > 0) throw new HttpError(409, '이미 운영자 계정이 있어요. 로그인해 주세요.');
+  if (!setupKeyOk(body.setupKey)) throw new HttpError(403, '설치 키가 맞지 않아요. 서버 설정의 ADMIN_TOKEN 을 확인해 주세요.');
+  const username = str(body.username, 20).toLowerCase();
+  if (!USERNAME_RE.test(username)) throw bad('아이디는 영문 소문자·숫자·._- 로 3~20자예요.');
+  const pe = A.passwordError(body.password, username); if (pe) throw bad(pe);
+  const admin = { id: 'a_' + rid(9), username };
+  db.prepare("INSERT INTO admins (id, username, pw_hash, role, created_at) VALUES (?, ?, ?, 'owner', ?)").run(admin.id, username, A.hashPassword(body.password), now());
+  const row = db.prepare('SELECT * FROM admins WHERE id = ?').get(admin.id);
+  startAdminSession(req, res, row);
+  adminLog(req, row.id, 'setup', username);
+  return adminJSON(row);
+});
+const DUMMY_HASH = A.hashPassword('dummy-password-0');
+route('POST', '/api/admin/login', ({ req, res, body }) => {
+  const ip = clientIp(req), username = str(body.username, 20).toLowerCase();
+  limit('al:' + ip, 20, 15 * 60e3);
+  limit('alu:' + username, 10, 15 * 60e3);
+  const a = db.prepare('SELECT * FROM admins WHERE username = ?').get(username);
+  const pwOk = A.checkPassword(String(body.password || ''), a ? a.pw_hash : DUMMY_HASH);
+  if (!a || !pwOk || a.disabled) {
+    adminLog(req, a ? a.id : null, 'login.fail', username);
+    throw new HttpError(401, a && a.disabled && pwOk ? '사용이 중지된 계정이에요.' : '아이디 또는 비밀번호가 맞지 않아요.');
+  }
+  if (a.totp_enabled) {
+    if (!body.otp) return { needOtp: true };
+    const step = A.checkTotp(a.totp_secret, body.otp, a.totp_last);
+    if (step === null) { adminLog(req, a.id, 'login.fail', username + ' (인증번호)'); throw new HttpError(401, '인증번호가 맞지 않아요. 앱에 보이는 6자리를 다시 입력해 주세요.'); }
+    db.prepare('UPDATE admins SET totp_last = ? WHERE id = ?').run(step, a.id);
+  }
+  startAdminSession(req, res, a);
+  adminLog(req, a.id, 'login');
+  return adminJSON(a);
+});
+route('POST', '/api/admin/logout', ({ req, res }) => {
+  const t = parseCookies(req).asid;
+  if (t) db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(sha(t));
+  res.setHeader('Set-Cookie', adminCookie(req, '', 0));
+  return { ok: true };
+});
+route('GET', '/api/admin/me', ({ req }) => adminJSON(needAdmin(req)));
+route('POST', '/api/admin/me/password', ({ req, body }) => {
+  const a = needAdmin(req);
+  limit('ap:' + a.id, 10, 15 * 60e3);
+  if (!A.checkPassword(String(body.current || ''), a.pw_hash)) throw bad('지금 비밀번호가 맞지 않아요.');
+  const pe = A.passwordError(body.next, a.username); if (pe) throw bad(pe);
+  db.prepare('UPDATE admins SET pw_hash = ? WHERE id = ?').run(A.hashPassword(body.next), a.id);
+  db.prepare('DELETE FROM admin_sessions WHERE admin_id = ? AND token_hash != ?').run(a.id, sha(parseCookies(req).asid));
+  adminLog(req, a.id, 'me.password');
+  return { ok: true };
+});
+route('POST', '/api/admin/me/totp/start', ({ req }) => {
+  const a = needAdmin(req);
+  if (a.totp_enabled) throw bad('이미 2단계 인증을 쓰고 있어요.');
+  const secret = A.newTotpSecret();
+  db.prepare('UPDATE admins SET totp_secret = ? WHERE id = ?').run(secret, a.id);
+  return { secret, uri: A.otpauthUri(secret, a.username) };
+});
+route('POST', '/api/admin/me/totp/enable', ({ req, body }) => {
+  const a = needAdmin(req);
+  limit('at:' + a.id, 10, 15 * 60e3);
+  const step = A.checkTotp(a.totp_secret, body.code, null);
+  if (step === null) throw bad('인증번호가 맞지 않아요. 앱에 보이는 6자리를 입력해 주세요.');
+  db.prepare('UPDATE admins SET totp_enabled = 1, totp_last = ? WHERE id = ?').run(step, a.id);
+  adminLog(req, a.id, 'me.totp.on');
+  return { ok: true };
+});
+route('POST', '/api/admin/me/totp/disable', ({ req, body }) => {
+  const a = needAdmin(req);
+  limit('ap:' + a.id, 10, 15 * 60e3);
+  if (!A.checkPassword(String(body.password || ''), a.pw_hash)) throw bad('비밀번호가 맞지 않아요.');
+  db.prepare('UPDATE admins SET totp_enabled = 0, totp_secret = NULL, totp_last = NULL WHERE id = ?').run(a.id);
+  adminLog(req, a.id, 'me.totp.off');
+  return { ok: true };
+});
+// 운영자 계정 관리 (최고 관리자만)
+const accountJSON = a => ({ id: a.id, username: a.username, role: a.role, roleLabel: A.ROLES[a.role].label, totp: !!a.totp_enabled, disabled: !!a.disabled, createdAt: a.created_at, lastLogin: a.last_login });
+route('GET', '/api/admin/accounts', ({ req }) => {
+  needAdmin(req, 'accounts');
+  return db.prepare('SELECT * FROM admins ORDER BY created_at').all().map(accountJSON);
+});
+route('POST', '/api/admin/accounts', ({ req, body }) => {
+  const me = needAdmin(req, 'accounts');
+  const username = str(body.username, 20).toLowerCase();
+  if (!USERNAME_RE.test(username)) throw bad('아이디는 영문 소문자·숫자·._- 로 3~20자예요.');
+  if (!A.ROLES[body.role]) throw bad('권한을 골라 주세요.');
+  const pe = A.passwordError(body.password, username); if (pe) throw bad(pe);
+  if (db.prepare('SELECT 1 FROM admins WHERE username = ?').get(username)) throw bad('이미 있는 아이디예요.');
+  const id = 'a_' + rid(9);
+  db.prepare('INSERT INTO admins (id, username, pw_hash, role, created_at) VALUES (?, ?, ?, ?, ?)').run(id, username, A.hashPassword(body.password), body.role, now());
+  adminLog(req, me.id, 'accounts.create', `${username} (${A.ROLES[body.role].label})`);
+  return accountJSON(db.prepare('SELECT * FROM admins WHERE id = ?').get(id));
+});
+route('PATCH', '/api/admin/accounts/:id', ({ req, params, body }) => {
+  const me = needAdmin(req, 'accounts');
+  const a = db.prepare('SELECT * FROM admins WHERE id = ?').get(params.id);
+  if (!a) throw new HttpError(404, '계정을 찾을 수 없어요.');
+  if (a.id === me.id && (body.role !== undefined || body.disabled !== undefined)) throw bad('내 계정의 권한이나 사용 여부는 바꿀 수 없어요.');
+  const changes = [];
+  tx(db, () => {
+    if (body.role !== undefined) {
+      if (!A.ROLES[body.role]) throw bad('권한을 골라 주세요.');
+      db.prepare('UPDATE admins SET role = ? WHERE id = ?').run(body.role, a.id); changes.push('권한 ' + A.ROLES[body.role].label);
+    }
+    if (body.disabled !== undefined) {
+      db.prepare('UPDATE admins SET disabled = ? WHERE id = ?').run(body.disabled ? 1 : 0, a.id); changes.push(body.disabled ? '사용 중지' : '다시 사용');
+      if (body.disabled) db.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').run(a.id);
+    }
+    if (body.password !== undefined) {
+      const pe = A.passwordError(body.password, a.username); if (pe) throw bad(pe);
+      db.prepare('UPDATE admins SET pw_hash = ?, totp_enabled = 0, totp_secret = NULL, totp_last = NULL WHERE id = ?').run(A.hashPassword(body.password), a.id);
+      db.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').run(a.id); changes.push('비밀번호 초기화');
+    }
+    if (ownerCount() === 0) throw bad('최고 관리자가 최소 한 명은 있어야 해요.');
+  });
+  adminLog(req, me.id, 'accounts.update', `${a.username}: ${changes.join(', ')}`);
+  return accountJSON(db.prepare('SELECT * FROM admins WHERE id = ?').get(a.id));
+});
+route('DELETE', '/api/admin/accounts/:id', ({ req, params }) => {
+  const me = needAdmin(req, 'accounts');
+  const a = db.prepare('SELECT * FROM admins WHERE id = ?').get(params.id);
+  if (!a) throw new HttpError(404, '계정을 찾을 수 없어요.');
+  if (a.id === me.id) throw bad('내 계정은 지울 수 없어요.');
+  tx(db, () => {
+    db.prepare('DELETE FROM admins WHERE id = ?').run(a.id);
+    if (ownerCount() === 0) throw bad('최고 관리자가 최소 한 명은 있어야 해요.');
+  });
+  adminLog(req, me.id, 'accounts.delete', a.username);
+  return { ok: true };
+});
 const DAY = 864e5;
 const startOfDay = t => { const d = new Date(t + 9 * 3600e3); d.setUTCHours(0, 0, 0, 0); return d.getTime() - 9 * 3600e3; }; // 한국 시간 기준
 const count = (sql, ...a) => db.prepare(sql).get(...a).n;
@@ -553,7 +712,7 @@ function adminUserRow(u) {
   };
 }
 route('GET', '/api/admin/stats', ({ req }) => {
-  needAdmin(req, 'stats');
+  needAdmin(req, 'view', 'stats');
   const t = now(), today = startOfDay(t);
   const signups = [];
   for (let i = 13; i >= 0; i--) {
@@ -578,7 +737,7 @@ route('GET', '/api/admin/stats', ({ req }) => {
   };
 });
 route('GET', '/api/admin/users', ({ req, url }) => {
-  needAdmin(req, 'users.list', url.searchParams.get('q') || null);
+  needAdmin(req, 'view', 'users.list', url.searchParams.get('q') || null);
   const q = str(url.searchParams.get('q'), 40), f = url.searchParams.get('filter') || 'all';
   const where = ['1=1'], args = [];
   if (q) { where.push('(u.nickname LIKE ? OR u.id = ? OR u.job LIKE ? OR u.region LIKE ?)'); args.push(`%${q}%`, q, `%${q}%`, `%${q}%`); }
@@ -590,7 +749,7 @@ route('GET', '/api/admin/users', ({ req, url }) => {
   return rows.map(adminUserRow);
 });
 route('GET', '/api/admin/users/:id', ({ req, params }) => {
-  needAdmin(req, 'users.view', params.id);
+  needAdmin(req, 'view', 'users.view', params.id);
   const u = db.prepare('SELECT u.*, (SELECT COUNT(*) FROM reports r WHERE r.target = u.id) reports FROM users u WHERE u.id = ?').get(params.id);
   if (!u) throw new HttpError(404, '회원을 찾을 수 없어요.');
   const nick = id => (db.prepare('SELECT nickname FROM users WHERE id = ?').get(id) || {}).nickname || '(탈퇴)';
@@ -623,14 +782,14 @@ function banUser(u, reason) {
   for (const m of db.prepare('SELECT a, b FROM matches WHERE a = ? OR b = ?').all(u.id, u.id)) push(m.a === u.id ? m.b : m.a, { type: 'gone', id: u.id });
 }
 route('POST', '/api/admin/users/:id/ban', ({ req, params, body }) => {
-  needAdmin(req, 'users.ban', params.id);
+  needAdmin(req, 'act', 'users.ban', params.id);
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(params.id);
   if (!u) throw new HttpError(404, '회원을 찾을 수 없어요.');
   banUser(u, str(body.reason, 200) || '운영 정책 위반');
   return { ok: true };
 });
 route('POST', '/api/admin/users/:id/unban', ({ req, params }) => {
-  needAdmin(req, 'users.unban', params.id);
+  needAdmin(req, 'act', 'users.unban', params.id);
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(params.id);
   if (!u) throw new HttpError(404, '회원을 찾을 수 없어요.');
   tx(db, () => {
@@ -640,7 +799,7 @@ route('POST', '/api/admin/users/:id/unban', ({ req, params }) => {
   return { ok: true };
 });
 route('GET', '/api/admin/photos/:file', ({ req, res, params }) => {
-  needAdmin(req, 'photos.view', params.file);
+  needAdmin(req, 'photos', 'photos.view', params.file);
   if (!/^[A-Za-z0-9_-]+\.jpg$/.test(params.file)) throw new HttpError(404, '사진이 없어요.');
   const f = path.join(UPLOAD_DIR, params.file);
   if (!fs.existsSync(f)) throw new HttpError(404, '사진이 없어요.');
@@ -648,7 +807,7 @@ route('GET', '/api/admin/photos/:file', ({ req, res, params }) => {
 });
 route('GET', '/api/admin/reports', ({ req, url }) => {
   const st = url.searchParams.get('status') || 'open';
-  needAdmin(req, 'reports.list', st);
+  needAdmin(req, 'view', 'reports.list', st);
   const nick = id => (id && (db.prepare('SELECT nickname FROM users WHERE id = ?').get(id) || {}).nickname) || '(탈퇴)';
   const sql = st === 'all' ? 'SELECT * FROM reports ORDER BY id DESC LIMIT 200' : 'SELECT * FROM reports WHERE status = ? ORDER BY id DESC LIMIT 200';
   return db.prepare(sql).all(...(st === 'all' ? [] : [st])).map(r => ({
@@ -658,7 +817,7 @@ route('GET', '/api/admin/reports', ({ req, url }) => {
   }));
 });
 route('POST', '/api/admin/reports/:id', ({ req, params, body }) => {
-  needAdmin(req, 'reports.' + (body.action === 'ban' ? 'ban' : 'dismiss'), params.id);
+  needAdmin(req, 'act', 'reports.' + (body.action === 'ban' ? 'ban' : 'dismiss'), params.id);
   const r = db.prepare('SELECT * FROM reports WHERE id = ?').get(+params.id);
   if (!r) throw new HttpError(404, '신고를 찾을 수 없어요.');
   if (body.action === 'ban') {
@@ -673,8 +832,8 @@ route('POST', '/api/admin/reports/:id', ({ req, params, body }) => {
   return { ok: true };
 });
 route('GET', '/api/admin/logs', ({ req }) => {
-  needAdmin(req);
-  return db.prepare('SELECT ip, action, target, at FROM admin_logs ORDER BY id DESC LIMIT 200').all();
+  needAdmin(req, 'logs');
+  return db.prepare('SELECT l.ip, l.action, l.target, l.at, a.username admin FROM admin_logs l LEFT JOIN admins a ON a.id = l.admin_id ORDER BY l.id DESC LIMIT 300').all();
 });
 
 /* ---------------- HTTP 서버 ---------------- */

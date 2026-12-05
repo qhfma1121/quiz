@@ -5,7 +5,6 @@
 'use strict';
 
 const $root = document.getElementById('adm');
-const TOKEN_KEY = 'cheotnun:admin-token';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const svg = (d, w = 20, extra = '') => `<svg ${extra} width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
@@ -19,6 +18,9 @@ const I = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.4 8.4 8 9 4.6-.6 8-4 8-9V6z"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 9.2-9.2M17 6l3 3M14 9l2 2"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const STATUS_LABEL = { student: '대학생', worker: '직장인', other: '그 외' };
 const GENDER_LABEL = { F: '여성', M: '남성', A: '모두' };
@@ -27,9 +29,13 @@ const ACTION_LABEL = {
   stats: '대시보드 조회', 'users.list': '회원 목록 조회', 'users.view': '회원 상세 조회', 'users.ban': '회원 이용 제한',
   'users.unban': '이용 제한 해제', 'photos.view': '회원 사진 열람', 'reports.list': '신고 목록 조회',
   'reports.ban': '신고 처리 · 이용 제한', 'reports.dismiss': '신고 처리 · 문제 없음',
+  setup: '첫 운영자 계정 만들기', login: '로그인', 'login.fail': '로그인 실패', 'me.password': '내 비밀번호 변경',
+  'me.totp.on': '2단계 인증 켬', 'me.totp.off': '2단계 인증 끔', 'accounts.create': '운영자 계정 추가',
+  'accounts.update': '운영자 계정 변경', 'accounts.delete': '운영자 계정 삭제', 'cli.reset': '서버에서 비밀번호 초기화',
 };
+const ROLES = { owner: ['최고 관리자', '모든 기능 + 운영자 계정 관리 + 운영 기록'], manager: ['처리 담당', '조회 + 신고 처리·이용 제한 + 사진 열람'], viewer: ['조회만', '대시보드·신고·회원 조회만'] };
 
-const ui = { mode: null, token: null, tab: 'dash', userFilter: 'all', userQuery: '', reportStatus: 'open', openUser: null };
+const ui = { mode: null, me: null, tab: 'dash', userFilter: 'all', userQuery: '', reportStatus: 'open', openUser: null };
 
 /* ---------------- 날짜·숫자 ---------------- */
 const fmtN = n => Number(n || 0).toLocaleString('ko-KR');
@@ -56,15 +62,15 @@ async function call(method, path, body) {
   if (ui.mode === 'demo') return Demo.handle(method, path, body);
   const send = method !== 'GET';
   const res = await fetch('api/admin' + path, {
-    method, headers: { Authorization: 'Bearer ' + ui.token, ...(send ? { 'Content-Type': 'application/json' } : {}) },
+    method, headers: send ? { 'Content-Type': 'application/json' } : {},
     body: send ? JSON.stringify(body || {}) : undefined, credentials: 'same-origin',
   });
-  if (res.status === 404 && path === '/stats') throw Object.assign(new Error('토큰이 맞지 않아요.'), { auth: true });
-  if (res.status === 429) throw new Error('잘못된 시도가 많아요. 15분 뒤에 다시 해 주세요.');
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && ui.me && !['/login', '/setup'].includes(path)) { ui.me = null; renderLogin('로그인 시간이 지났어요. 다시 로그인해 주세요.'); throw new Error('다시 로그인해 주세요.'); }
   if (!res.ok) throw new Error(data.error || '요청을 처리하지 못했어요.');
   return data;
 }
+const can = perm => !!(ui.me && ui.me.perms.includes(perm));
 
 /* ---------------- 체험 모드 예시 데이터 ---------------- */
 const Demo = (() => {
@@ -88,9 +94,11 @@ const Demo = (() => {
     { id: 1, target: 'p10', reporter: 'm4', reason: '부적절한 사진', detail: '', status: 'dismissed', at: t0 - 3 * DAY, handledAt: t0 - 2.5 * DAY, snapshot: { messages: [] } },
   ];
   const logs = [];
+  const me = { id: 'a_owner', username: 'owner', role: 'owner', roleLabel: '최고 관리자', perms: ['view', 'act', 'photos', 'accounts', 'logs'], totp: false };
+  const accounts = [{ id: 'a_owner', username: 'owner', role: 'owner', roleLabel: '최고 관리자', totp: false, disabled: false, createdAt: t0 - 20 * DAY, lastLogin: t0 }];
   const sync = () => users.forEach(u => { u.reports = reports.filter(r => r.target === u.id).length; });
   sync();
-  const log = (action, target) => logs.unshift({ ip: '체험 모드', action, target: target ?? null, at: Date.now() });
+  const log = (action, target) => logs.unshift({ ip: '체험 모드', admin: 'owner', action, target: target ?? null, at: Date.now() });
   const strip = u => { const { interestedIn, height, interests, bio, prompt, orgDomain, sameOrgOk, marketing, ads, nightAds, ...row } = u; return row; };
   function handle(method, path, body = {}) {
     const [p, qs] = path.split('?'), q = new URLSearchParams(qs || '');
@@ -143,6 +151,28 @@ const Demo = (() => {
       sync(); return { ok: true };
     }
     if (p === '/logs') return logs.slice(0, 200);
+    if (p === '/me') return me;
+    if (p === '/accounts' && method === 'GET') return accounts;
+    if (p === '/accounts' && method === 'POST') {
+      if (!/^[a-z0-9_.-]{3,20}$/.test(body.username || '')) throw new Error('아이디는 영문 소문자·숫자·._- 로 3~20자예요.');
+      if (accounts.some(a => a.username === body.username)) throw new Error('이미 있는 아이디예요.');
+      if (!body.password || body.password.length < 10 || !/[A-Za-z]/.test(body.password) || !/\d/.test(body.password)) throw new Error('비밀번호는 영문과 숫자를 섞어 10자 이상으로 정해 주세요.');
+      const a = { id: 'a_' + Math.random().toString(36).slice(2, 8), username: body.username, role: body.role, roleLabel: ROLES[body.role][0], totp: false, disabled: false, createdAt: Date.now(), lastLogin: null };
+      accounts.push(a); log('accounts.create', `${a.username} (${a.roleLabel})`); return a;
+    }
+    if ((m = /^\/accounts\/(\w+)$/.exec(p))) {
+      const a = accounts.find(x => x.id === m[1]);
+      if (method === 'DELETE') { accounts.splice(accounts.indexOf(a), 1); log('accounts.delete', a.username); return { ok: true }; }
+      if (body.role) { a.role = body.role; a.roleLabel = ROLES[body.role][0]; }
+      if (body.disabled !== undefined) a.disabled = !!body.disabled;
+      if (body.password) a.totp = false;
+      log('accounts.update', a.username); return a;
+    }
+    if (p === '/me/password') { if (!body.next || body.next.length < 10) throw new Error('비밀번호는 10자 이상으로 정해 주세요.'); log('me.password'); return { ok: true }; }
+    if (p === '/me/totp/start') return { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', uri: 'otpauth://totp/%EC%B2%AB%EB%88%88%20%EC%9A%B4%EC%98%81%EC%9E%90:owner?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=%EC%B2%AB%EB%88%88%20%EC%9A%B4%EC%98%81%EC%9E%90' };
+    if (p === '/me/totp/enable') { if (!/^\d{6}$/.test(body.code || '')) throw new Error('앱에 보이는 6자리 숫자를 입력해 주세요.'); me.totp = true; accounts[0].totp = true; log('me.totp.on'); return { ok: true }; }
+    if (p === '/me/totp/disable') { me.totp = false; accounts[0].totp = false; log('me.totp.off'); return { ok: true }; }
+    if (p === '/logout') return { ok: true };
     throw new Error('없는 주소예요.');
   }
   return { handle: (...a) => new Promise((ok, no) => setTimeout(() => { try { ok(JSON.parse(JSON.stringify(handle(...a)))); } catch (e) { no(e); } }, 120)) };
@@ -183,69 +213,100 @@ async function boot() {
   try { const r = await fetch('api/config', { cache: 'no-store' }); server = r.ok && (await r.json()).mode === 'server'; } catch { /* 체험 모드 */ }
   if (!server) { ui.mode = 'demo'; return renderLogin(); }
   ui.mode = 'server';
-  let saved = null;
-  try { saved = sessionStorage.getItem(TOKEN_KEY); } catch { /* 저장 불가 */ }
-  if (saved) { ui.token = saved; try { await call('GET', '/stats'); return renderShell(); } catch { ui.token = null; } }
+  try { ui.me = await call('GET', '/me'); return renderShell(); } catch { ui.me = null; }
+  let st = { needsSetup: false };
+  try { st = await call('GET', '/status'); } catch { /* 무시 */ }
+  if (st.needsSetup) return renderSetup(st);
   renderLogin();
 }
-function renderLogin(err = '') {
-  const demo = ui.mode === 'demo';
-  $root.innerHTML = `<main class="adm-login">
-    <div class="adm-login-card">
-      <div class="adm-brand">${svg(I.shield, 22)}<span>첫눈 운영자</span></div>
-      <h1>${demo ? '체험 모드로 둘러보기' : '운영자 로그인'}</h1>
-      ${demo ? `<p class="adm-muted">서버에 연결되지 않아 <strong>예시 데이터</strong>로 화면을 보여 드려요. 처리 결과는 이 창을 닫으면 사라져요.</p>
-        <button class="btn btn-primary btn-block" type="button" id="demo-go">둘러보기</button>`
-      : `<p class="adm-muted">서버 설정(.env)의 <code>ADMIN_TOKEN</code>을 입력하세요. 이 탭을 닫으면 로그아웃돼요.</p>
-        <form id="login-f" novalidate>
-          <label class="adm-label" for="tk">운영자 토큰</label>
-          <input class="input" id="tk" type="password" autocomplete="current-password" required minlength="24" aria-describedby="tk-err">
-          <p class="error" id="tk-err" role="alert">${esc(err)}</p>
-          <button class="btn btn-primary btn-block" type="submit">로그인</button>
-        </form>`}
-      <a class="adm-back" href="./">← 서비스로 돌아가기</a>
-    </div></main>`;
-  if (demo) { document.getElementById('demo-go').onclick = renderShell; return; }
-  const f = document.getElementById('login-f'), tk = document.getElementById('tk');
-  tk.focus();
+const loginFrame = (title, inner) => `<main class="adm-login"><div class="adm-login-card">
+  <div class="adm-brand">${svg(I.shield, 22)}<span>첫눈 운영자</span></div><h1>${title}</h1>${inner}
+  <a class="adm-back" href="./">← 서비스로 돌아가기</a></div></main>`;
+function renderSetup(st) {
+  $root.innerHTML = loginFrame('처음 운영자 계정 만들기', `
+    <p class="adm-muted">처음 한 번만 해요. 서버 설정(<code>.env</code>)의 <code>ADMIN_TOKEN</code>을 설치 키로 넣고, 앞으로 쓸 아이디와 비밀번호를 정하세요. 이 계정이 <b>최고 관리자</b>가 돼요.</p>
+    ${st.setupReady ? '' : '<p class="error">서버에 ADMIN_TOKEN(24자 이상)이 설정되어 있지 않아요. .env 에 넣고 서버를 다시 켜 주세요.</p>'}
+    <form id="setup-f" novalidate>
+      <label class="adm-label" for="sk">설치 키 (ADMIN_TOKEN)</label><input class="input" id="sk" type="password" autocomplete="off" required>
+      <label class="adm-label" for="su">아이디</label><input class="input" id="su" autocomplete="username" required maxlength="20" placeholder="영문 소문자·숫자 3~20자">
+      <label class="adm-label" for="sp">비밀번호</label><input class="input" id="sp" type="password" autocomplete="new-password" required placeholder="영문과 숫자를 섞어 10자 이상">
+      <p class="error" id="s-err" role="alert"></p>
+      <button class="btn btn-primary btn-block" type="submit">계정 만들고 시작하기</button>
+    </form>`);
+  const f = document.getElementById('setup-f');
+  document.getElementById('sk').focus();
   f.onsubmit = async e => {
     e.preventDefault();
     const btn = f.querySelector('button'); btn.disabled = true;
-    ui.token = tk.value.trim();
     try {
-      await call('GET', '/stats');
-      try { sessionStorage.setItem(TOKEN_KEY, ui.token); } catch { /* 저장 불가 */ }
+      ui.me = await call('POST', '/setup', { setupKey: f.sk.value, username: f.su.value.trim(), password: f.sp.value });
+      toast('운영자 계정을 만들었어요. 내 계정에서 2단계 인증을 꼭 켜 주세요.');
       renderShell();
-    } catch (e2) { ui.token = null; renderLogin(e2.message); }
+    } catch (e2) { document.getElementById('s-err').textContent = e2.message; btn.disabled = false; }
   };
 }
-function logout() {
-  try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* 무시 */ }
-  ui.token = null; renderLogin();
+function renderLogin(err = '') {
+  if (ui.mode === 'demo') {
+    $root.innerHTML = loginFrame('체험 모드로 둘러보기', `<p class="adm-muted">서버에 연결되지 않아 <strong>예시 데이터</strong>로 화면을 보여 드려요. 처리 결과는 이 창을 닫으면 사라져요.<br>실제 서버에서는 운영자 아이디·비밀번호(＋2단계 인증)로 로그인해요.</p>
+      <button class="btn btn-primary btn-block" type="button" id="demo-go">최고 관리자로 둘러보기</button>`);
+    document.getElementById('demo-go').onclick = async () => { ui.me = await call('GET', '/me'); renderShell(); };
+    return;
+  }
+  $root.innerHTML = loginFrame('운영자 로그인', `
+    <form id="login-f" novalidate>
+      <label class="adm-label" for="lu">아이디</label><input class="input" id="lu" autocomplete="username" required maxlength="20">
+      <label class="adm-label" for="lp">비밀번호</label><input class="input" id="lp" type="password" autocomplete="current-password" required>
+      <div id="otp-box" hidden><label class="adm-label" for="lo">인증 앱의 6자리 번호</label><input class="input adm-otp" id="lo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*"></div>
+      <p class="error" id="l-err" role="alert">${esc(err)}</p>
+      <button class="btn btn-primary btn-block" type="submit">로그인</button>
+    </form>
+    <p class="adm-muted adm-small">비밀번호를 잊었거나 휴대폰을 잃어버렸다면 서버에서 <code>node admin-cli.js reset 아이디</code> 를 실행하세요.</p>`);
+  const f = document.getElementById('login-f');
+  document.getElementById('lu').focus();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const btn = f.querySelector('button'), errEl = document.getElementById('l-err'), otpBox = document.getElementById('otp-box');
+    btn.disabled = true; errEl.textContent = '';
+    try {
+      const r = await call('POST', '/login', { username: f.lu.value.trim(), password: f.lp.value, otp: otpBox.hidden ? undefined : f.lo.value.trim() });
+      if (r.needOtp) { otpBox.hidden = false; f.lo.focus(); btn.disabled = false; btn.textContent = '확인'; return; }
+      ui.me = r; renderShell();
+    } catch (e2) { errEl.textContent = e2.message; btn.disabled = false; if (!otpBox.hidden) { f.lo.value = ''; f.lo.focus(); } }
+  };
+}
+async function logout() {
+  try { await call('POST', '/logout'); } catch { /* 무시 */ }
+  ui.me = null; ui.tab = 'dash'; renderLogin();
 }
 
 /* ---------------- 화면 틀 ---------------- */
-const TABS = [['dash', '대시보드', I.home], ['reports', '신고', I.flag], ['users', '회원', I.users], ['logs', '운영 기록', I.list]];
+const TABS = [['dash', '대시보드', I.home, 'view'], ['reports', '신고', I.flag, 'view'], ['users', '회원', I.users, 'view'], ['accounts', '운영자 계정', I.key, 'accounts'], ['logs', '운영 기록', I.list, 'logs']];
 function renderShell() {
+  const tabs = TABS.filter(t => can(t[3]));
+  if (!tabs.some(t => t[0] === ui.tab)) ui.tab = 'dash';
   $root.innerHTML = `<div class="adm">
     <aside class="adm-side">
       <div class="adm-brand">${svg(I.shield, 22)}<span>첫눈 운영자</span></div>
       ${ui.mode === 'demo' ? '<span class="adm-demo">체험 모드 · 예시 데이터</span>' : ''}
       <nav class="adm-nav" aria-label="운영 메뉴">
-        ${TABS.map(([k, label, ic]) => `<button type="button" data-tab="${k}">${svg(ic)}<span>${label}</span><i class="adm-count" data-count="${k}" hidden></i></button>`).join('')}
+        ${tabs.map(([k, label, ic]) => `<button type="button" data-tab="${k}">${svg(ic)}<span>${label}</span><i class="adm-count" data-count="${k}" hidden></i></button>`).join('')}
       </nav>
-      <button class="adm-logout" type="button" id="logout">${svg(I.out)}<span>${ui.mode === 'demo' ? '나가기' : '로그아웃'}</span></button>
+      <div class="adm-side-foot">
+        <button class="adm-me" type="button" id="me-btn" aria-label="내 계정">${svg(I.user)}<span><b>${esc(ui.me.username)}</b><small>${esc(ui.me.roleLabel)}${ui.me.totp ? '' : ' · <em>2단계 인증 꺼짐</em>'}</small></span></button>
+        <button class="adm-logout" type="button" id="logout" aria-label="${ui.mode === 'demo' ? '나가기' : '로그아웃'}" title="${ui.mode === 'demo' ? '나가기' : '로그아웃'}">${svg(I.out)}</button>
+      </div>
     </aside>
     <main class="adm-main" id="main" tabindex="-1"></main>
   </div>`;
   $root.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => go(b.dataset.tab); });
   document.getElementById('logout').onclick = logout;
+  document.getElementById('me-btn').onclick = openMe;
   go(ui.tab);
 }
 function go(tab) {
   ui.tab = tab;
   $root.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
-  ({ dash: renderDash, reports: renderReports, users: renderUsers, logs: renderLogs })[tab]();
+  ({ dash: renderDash, reports: renderReports, users: renderUsers, accounts: renderAccounts, logs: renderLogs })[tab]();
   document.getElementById('main').focus({ preventScroll: true });
   window.scrollTo(0, 0);
 }
@@ -360,10 +421,10 @@ async function renderReports() {
       ${r.detail ? `<blockquote class="adm-quote">${esc(r.detail)}</blockquote>` : ''}
       ${r.snapshot && r.snapshot.messages && r.snapshot.messages.length ? `<details class="adm-chat"><summary>신고 당시 대화 ${r.snapshot.messages.length}개 보기</summary>
         <div class="adm-chat-body">${r.snapshot.messages.map(m => `<div class="adm-msg ${m.from}"><span class="adm-msg-who">${m.from === 'target' ? esc(r.targetName) : esc(r.reporterName)}</span><p>${esc(m.text)}</p><time>${fmtDate(m.at)}</time></div>`).join('')}</div></details>` : '<p class="adm-muted adm-small">신고 당시 주고받은 대화가 없어요.</p>'}
-      ${r.status === 'open' ? `<div class="adm-actions">
+      ${r.status === 'open' && can('act') ? `<div class="adm-actions">
         <button class="btn btn-ghost" type="button" data-dismiss="${r.id}">${svg(I.check, 18)}문제 없음</button>
         <button class="btn btn-warn" type="button" data-ban="${r.id}" data-name="${esc(r.targetName)}">이용 제한</button></div>`
-      : `<p class="adm-muted adm-small">${fmtDate(r.handledAt)}에 처리했어요.</p>`}
+      : r.status === 'open' ? '<p class="adm-muted adm-small">처리 권한이 있는 운영자가 확인할 거예요.</p>' : `<p class="adm-muted adm-small">${fmtDate(r.handledAt)}에 처리했어요.</p>`}
     </article>`).join('')}</div>` : `<div class="adm-empty">${svg(I.check, 28)}<p>${ui.reportStatus === 'open' ? '처리할 신고가 없어요.' : '해당하는 신고가 없어요.'}</p></div>`);
   bind();
   main.querySelectorAll('[data-user]').forEach(b => { b.onclick = () => openUser(b.dataset.user); });
@@ -446,7 +507,7 @@ async function openUser(id) {
         <p class="adm-muted">${esc(STATUS_LABEL[u.status] || '')} · ${esc(u.field)} · ${esc(u.job)}</p>
         <div class="adm-u-tags">${u.banned ? '<span class="adm-badge banned">이용 제한</span>' : '<span class="adm-badge ok">이용 중</span>'}${u.verified ? `<span class="adm-badge ok">${u.verified === 'student' ? '학생' : '직장인'} 인증</span>` : ''}</div></div>
     </div>
-    <div class="adm-photos" id="ph">${u.photoFiles && u.photoFiles.length ? u.photoFiles.map(() => '<div class="adm-ph"></div>').join('') : '<p class="adm-muted adm-small">올린 사진이 없어요.</p>'}</div>
+    <div class="adm-photos" id="ph">${u.photoFiles && u.photoFiles.length ? u.photoFiles.map(() => `<div class="adm-ph">${can('photos') ? '' : '권한 없음'}</div>`).join('') : '<p class="adm-muted adm-small">올린 사진이 없어요.</p>'}</div>
     <section class="adm-sec"><h3>활동</h3><div class="adm-mini">
       <div><b>${fmtN(u.counts.likesSent)}</b><span>보낸 좋아요</span></div><div><b>${fmtN(u.counts.likesGot)}</b><span>받은 좋아요</span></div>
       <div><b>${fmtN(u.counts.matches)}</b><span>매칭</span></div><div><b>${fmtN(u.counts.messages)}</b><span>보낸 메시지</span></div>
@@ -466,11 +527,11 @@ async function openUser(id) {
       <ul class="adm-mini-list">${u.consents.map(c => `<li><span class="adm-badge ${c.agreed ? 'ok' : ''}">${c.agreed ? '동의' : '철회'}</span><span>${esc(CONSENT[c.item] || c.item)}</span><span class="adm-muted">${fmtDate(c.at)} · v${esc(c.version)}</span></li>`).join('')}</ul></details>
     <details class="adm-sec adm-fold"><summary>접속 기록 (최근 ${u.access.length}건)</summary>
       <ul class="adm-mini-list">${u.access.map(a => `<li><span>${a.kind === 'login' ? '로그인' : a.kind === 'signup' ? '가입' : '접속'}</span><code>${esc(a.ip)}</code><span class="adm-muted">${fmtDate(a.at)}</span></li>`).join('')}</ul></details>
-    <div class="adm-drawer-foot">${u.banned
+    ${can('act') ? `<div class="adm-drawer-foot">${u.banned
       ? '<button class="btn btn-ghost btn-block" type="button" id="unban">이용 제한 해제</button>'
-      : '<button class="btn btn-warn btn-block" type="button" id="ban">이용 제한</button>'}</div>`;
+      : '<button class="btn btn-warn btn-block" type="button" id="ban">이용 제한</button>'}</div>` : ''}`;
   panel.querySelector('.adm-x').onclick = close;
-  if (u.photoFiles && u.photoFiles.length && ui.mode === 'server') {
+  if (u.photoFiles && u.photoFiles.length && ui.mode === 'server' && can('photos')) {
     const slots = panel.querySelectorAll('.adm-ph');
     u.photoFiles.forEach(async (f, i) => {
       try { const r = await call('GET', '/photos/' + encodeURIComponent(f)); slots[i].innerHTML = `<img src="${r.data}" alt="${esc(u.name)} 님 사진 ${i + 1}">`; } catch { slots[i].textContent = '불러오지 못함'; }
@@ -489,17 +550,139 @@ async function openUser(id) {
   };
 }
 
+/* ---------------- 운영자 계정 (최고 관리자) ---------------- */
+async function renderAccounts() {
+  const main = document.getElementById('main');
+  const top = head('운영자 계정', '함께 운영할 사람이 생기면 계정을 따로 만들어 주세요. 한 계정을 여럿이 나눠 쓰면 누가 무엇을 했는지 남지 않아요.',
+    `<button class="btn btn-primary adm-head-btn" type="button" id="acc-add">${svg(I.plus, 18)}계정 추가</button>`);
+  main.innerHTML = top + loading();
+  let list;
+  try { list = await call('GET', '/accounts'); } catch (e) { main.innerHTML = top + failBox(e, 'accounts'); bindCommon(main, renderAccounts); return; }
+  main.innerHTML = top + `<div class="adm-card adm-roles">${Object.entries(ROLES).map(([k, [l, d]]) => `<div><span class="adm-badge role-${k}">${l}</span><span class="adm-muted">${d}</span></div>`).join('')}</div>
+    <ul class="adm-users adm-accounts">${list.map(a => `<li><div class="adm-acc">
+      <span class="adm-acc-ic">${svg(I.user)}</span>
+      <span class="adm-u-main"><b>${esc(a.username)}</b>${a.id === ui.me.id ? ' <span class="adm-muted">(나)</span>' : ''}
+        <span class="adm-u-sub">마지막 로그인 ${a.lastLogin ? ago(a.lastLogin) : '없음'} · 만든 날 ${fmtDate(a.createdAt, false)}</span></span>
+      <span class="adm-u-tags"><span class="adm-badge role-${a.role}">${esc(a.roleLabel)}</span>
+        ${a.totp ? '<span class="adm-badge ok">2단계 인증</span>' : '<span class="adm-badge warn">2단계 인증 꺼짐</span>'}
+        ${a.disabled ? '<span class="adm-badge banned">사용 중지</span>' : ''}</span>
+      ${a.id === ui.me.id ? '<span></span>' : `<button class="btn btn-ghost adm-acc-btn" type="button" data-acc="${esc(a.id)}">관리</button>`}
+    </div></li>`).join('')}</ul>`;
+  main.querySelector('#acc-add').onclick = () => accountForm();
+  main.querySelectorAll('[data-acc]').forEach(b => { b.onclick = () => accountForm(list.find(a => a.id === b.dataset.acc)); });
+}
+function roleOptions(sel) {
+  return Object.entries(ROLES).map(([k, [l, d]]) => `<label class="adm-role-opt"><input type="radio" name="role" value="${k}" ${sel === k ? 'checked' : ''}><span><b>${l}</b><small>${d}</small></span></label>`).join('');
+}
+function sheet(title, inner) {
+  const d = document.createElement('div');
+  d.className = 'adm-modal-back';
+  d.innerHTML = `<div class="adm-modal adm-modal-wide" role="dialog" aria-modal="true" aria-labelledby="sh-t"><button class="icon-btn adm-x" type="button" aria-label="닫기">${svg(I.x)}</button><h2 id="sh-t">${title}</h2>${inner}</div>`;
+  document.body.append(d);
+  const close = () => { d.remove(); document.removeEventListener('keydown', key); };
+  const key = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', key);
+  d.onclick = e => { if (e.target === d) close(); };
+  d.querySelector('.adm-x').onclick = close;
+  return { el: d, close };
+}
+function accountForm(a) {
+  const isNew = !a;
+  const { el, close } = sheet(isNew ? '운영자 계정 추가' : `${esc(a.username)} 계정 관리`, isNew ? `
+    <form id="acc-f" novalidate>
+      <label class="adm-label" for="af-u">아이디</label><input class="input" id="af-u" maxlength="20" autocomplete="off" placeholder="영문 소문자·숫자 3~20자">
+      <label class="adm-label" for="af-p">처음 비밀번호</label><input class="input" id="af-p" type="password" autocomplete="new-password" placeholder="영문과 숫자를 섞어 10자 이상">
+      <p class="adm-muted adm-small">처음 비밀번호를 직접 전해 주고, 로그인한 뒤 바꾸고 2단계 인증을 켜 달라고 알려 주세요.</p>
+      <span class="adm-label" style="margin-top:14px">권한</span><div class="adm-role-list">${roleOptions('viewer')}</div>
+      <p class="error" id="af-err" role="alert"></p>
+      <button class="btn btn-primary btn-block" type="submit">만들기</button></form>` : `
+    <form id="acc-f" novalidate>
+      <span class="adm-label">권한</span><div class="adm-role-list">${roleOptions(a.role)}</div>
+      <p class="error" id="af-err" role="alert"></p>
+      <button class="btn btn-primary btn-block" type="submit">권한 저장</button></form>
+    <div class="adm-sec"><h3>비밀번호 초기화</h3><p class="adm-muted adm-small">새 비밀번호를 정하면 그 사람의 2단계 인증도 꺼지고 로그아웃돼요.</p>
+      <div class="adm-inline"><input class="input" id="af-np" type="password" autocomplete="new-password" placeholder="새 비밀번호" aria-label="새 비밀번호"><button class="btn btn-ghost" type="button" id="af-reset">초기화</button></div></div>
+    <div class="adm-sec adm-two">
+      <button class="btn btn-ghost" type="button" id="af-dis">${a.disabled ? '다시 사용하기' : '사용 중지'}</button>
+      <button class="btn btn-danger" type="button" id="af-del">계정 삭제</button></div>`);
+  const f = el.querySelector('#acc-f'), err = el.querySelector('#af-err');
+  const done = msg => { close(); toast(msg); renderAccounts(); };
+  (el.querySelector('#af-u') || el.querySelector('input[name=role]:checked')).focus();
+  f.onsubmit = async e => {
+    e.preventDefault(); err.textContent = '';
+    const role = (f.querySelector('input[name=role]:checked') || {}).value;
+    try {
+      if (isNew) { await call('POST', '/accounts', { username: f.querySelector('#af-u').value.trim().toLowerCase(), password: f.querySelector('#af-p').value, role }); done('계정을 만들었어요.'); }
+      else { await call('PATCH', '/accounts/' + a.id, { role }); done('권한을 바꿨어요.'); }
+    } catch (e2) { err.textContent = e2.message; }
+  };
+  if (isNew) return;
+  el.querySelector('#af-reset').onclick = async () => {
+    try { await call('PATCH', '/accounts/' + a.id, { password: el.querySelector('#af-np').value }); done('비밀번호를 초기화했어요.'); } catch (e2) { err.textContent = e2.message; }
+  };
+  el.querySelector('#af-dis').onclick = async () => {
+    try { await call('PATCH', '/accounts/' + a.id, { disabled: !a.disabled }); done(a.disabled ? '다시 쓸 수 있게 했어요.' : '사용을 중지했어요. 바로 로그아웃돼요.'); } catch (e2) { err.textContent = e2.message; }
+  };
+  el.querySelector('#af-del').onclick = async () => {
+    if (!(await confirmBox({ title: `${a.username} 계정을 삭제할까요?`, body: '운영 기록은 그대로 남아요. 삭제한 계정은 되돌릴 수 없어요.', okText: '삭제', danger: true }))) return;
+    try { await call('DELETE', '/accounts/' + a.id); done('계정을 삭제했어요.'); } catch (e2) { err.textContent = e2.message; }
+  };
+}
+
+/* ---------------- 내 계정: 비밀번호·2단계 인증 ---------------- */
+function openMe() {
+  const me = ui.me;
+  const { el, close } = sheet('내 계정', `
+    <p class="adm-muted"><b>${esc(me.username)}</b> · ${esc(me.roleLabel)}</p>
+    <div class="adm-sec"><h3>2단계 인증 ${me.totp ? '<span class="adm-badge ok">켜짐</span>' : '<span class="adm-badge warn">꺼짐</span>'}</h3>
+      <p class="adm-muted adm-small">비밀번호가 새어 나가도 내 휴대폰 없이는 로그인할 수 없게 해요. Google Authenticator, Microsoft Authenticator, 1Password 같은 인증 앱을 쓰면 돼요.</p>
+      <div id="totp-box">${me.totp ? `<div class="adm-inline"><input class="input" id="td-pw" type="password" autocomplete="current-password" placeholder="비밀번호를 입력하면 끌 수 있어요" aria-label="비밀번호"><button class="btn btn-ghost" type="button" id="td-off">끄기</button></div>`
+        : '<button class="btn btn-primary btn-block" type="button" id="tt-start">2단계 인증 켜기</button>'}</div></div>
+    <form class="adm-sec" id="pw-f" novalidate><h3>비밀번호 바꾸기</h3>
+      <label class="adm-label" for="pw-c">지금 비밀번호</label><input class="input" id="pw-c" type="password" autocomplete="current-password">
+      <label class="adm-label" for="pw-n">새 비밀번호</label><input class="input" id="pw-n" type="password" autocomplete="new-password" placeholder="영문과 숫자를 섞어 10자 이상">
+      <button class="btn btn-ghost btn-block" type="submit" style="margin-top:12px">비밀번호 바꾸기</button></form>
+    <p class="error" id="me-err" role="alert"></p>`);
+  const err = el.querySelector('#me-err');
+  const refreshMe = async msg => { ui.me = await call('GET', '/me'); close(); toast(msg); renderShell(); };
+  const start = el.querySelector('#tt-start');
+  if (start) start.onclick = async () => {
+    try {
+      const r = await call('POST', '/me/totp/start');
+      let qr = '';
+      try { const q = qrcode(0, 'M'); q.addData(r.uri); q.make(); qr = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch { /* QR 없이 키만 */ }
+      el.querySelector('#totp-box').innerHTML = `<ol class="adm-steps">
+        <li>인증 앱에서 <b>QR 코드 스캔</b>을 눌러 아래 그림을 찍어요.${qr ? `<div class="adm-qr" role="img" aria-label="2단계 인증 등록용 QR 코드">${qr}</div>` : ''}
+          <span class="adm-muted adm-small">스캔이 안 되면 '설정 키 입력'에 이 키를 넣어요: <code class="adm-key">${esc(r.secret.replace(/(.{4})/g, '$1 ').trim())}</code></span></li>
+        <li>앱에 보이는 6자리 숫자를 입력해요.
+          <div class="adm-inline"><input class="input adm-otp" id="tt-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="6자리 인증번호"><button class="btn btn-primary" type="button" id="tt-ok">켜기</button></div></li></ol>`;
+      el.querySelector('#tt-code').focus();
+      el.querySelector('#tt-ok').onclick = async () => {
+        try { await call('POST', '/me/totp/enable', { code: el.querySelector('#tt-code').value.trim() }); await refreshMe('2단계 인증을 켰어요. 다음 로그인부터 인증번호를 물어봐요.'); } catch (e) { err.textContent = e.message; }
+      };
+    } catch (e) { err.textContent = e.message; }
+  };
+  const off = el.querySelector('#td-off');
+  if (off) off.onclick = async () => {
+    try { await call('POST', '/me/totp/disable', { password: el.querySelector('#td-pw').value }); await refreshMe('2단계 인증을 껐어요.'); } catch (e) { err.textContent = e.message; }
+  };
+  el.querySelector('#pw-f').onsubmit = async e => {
+    e.preventDefault(); err.textContent = '';
+    try { await call('POST', '/me/password', { current: el.querySelector('#pw-c').value, next: el.querySelector('#pw-n').value }); close(); toast('비밀번호를 바꿨어요. 다른 곳에 로그인된 내 계정은 로그아웃돼요.'); } catch (e2) { err.textContent = e2.message; }
+  };
+}
+
 /* ---------------- 운영 기록 ---------------- */
 async function renderLogs() {
   const main = document.getElementById('main');
-  const top = head('운영 기록', '운영자가 회원 정보를 조회하거나 처리한 기록이에요. 법에 따라 2년 동안 보관해요.', refreshBtn);
+  const top = head('운영 기록', '누가 언제 회원 정보를 조회·처리했는지, 로그인과 계정 변경까지 모두 남아요. 법에 따라 2년 동안 보관해요.', refreshBtn);
   main.innerHTML = top + loading();
   bindCommon(main, renderLogs);
   let list;
   try { list = await call('GET', '/logs'); } catch (e) { main.innerHTML = top + failBox(e, 'logs'); return bindCommon(main, renderLogs); }
   main.innerHTML = top + (list.length ? `<div class="adm-card adm-table-wrap"><table class="adm-table">
-    <thead><tr><th scope="col">시각</th><th scope="col">한 일</th><th scope="col">대상</th><th scope="col">접속 IP</th></tr></thead>
-    <tbody>${list.map(l => `<tr><td>${fmtDate(l.at)}</td><td>${esc(ACTION_LABEL[l.action] || l.action)}</td><td>${l.target ? `<code>${esc(l.target)}</code>` : '-'}</td><td><code>${esc(l.ip)}</code></td></tr>`).join('')}</tbody>
+    <thead><tr><th scope="col">시각</th><th scope="col">운영자</th><th scope="col">한 일</th><th scope="col">대상</th><th scope="col">접속 IP</th></tr></thead>
+    <tbody>${list.map(l => `<tr class="${l.action === 'login.fail' ? 'adm-row-warn' : ''}"><td>${fmtDate(l.at)}</td><td>${esc(l.admin || '-')}</td><td>${esc(ACTION_LABEL[l.action] || l.action)}</td><td>${l.target ? `<code>${esc(l.target)}</code>` : '-'}</td><td><code>${esc(l.ip)}</code></td></tr>`).join('')}</tbody>
   </table></div>` : '<div class="adm-empty"><p>아직 기록이 없어요.</p></div>');
   bindCommon(main, renderLogs);
 }

@@ -125,6 +125,24 @@ function open(dataDir) {
       at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS access_logs_at ON access_logs(at);
+    CREATE TABLE IF NOT EXISTS admins (       -- 운영자 계정
+      id TEXT PRIMARY KEY,
+      username TEXT UNIQUE NOT NULL,
+      pw_hash TEXT NOT NULL,            -- scrypt (salt:hash)
+      role TEXT NOT NULL,               -- owner 최고 관리자 / manager 처리 가능 / viewer 조회만
+      totp_secret TEXT,                 -- 2단계 인증 비밀값 (켜기 전에는 임시값)
+      totp_enabled INTEGER NOT NULL DEFAULT 0,
+      totp_last INTEGER,                -- 같은 인증번호 재사용 방지
+      disabled INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      last_login INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token_hash TEXT PRIMARY KEY,
+      admin_id TEXT NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS admin_logs ( -- 개인정보 안전성 확보조치 기준: 운영자 접속·처리 기록 2년 보관
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       ip TEXT NOT NULL,
@@ -138,6 +156,9 @@ function open(dataDir) {
       at INTEGER NOT NULL
     );
   `);
+  // 예전 DB 에 운영자 칸 추가
+  const cols = db.prepare('PRAGMA table_info(admin_logs)').all().map(c => c.name);
+  if (!cols.includes('admin_id')) db.exec('ALTER TABLE admin_logs ADD COLUMN admin_id TEXT');
   return db;
 }
 

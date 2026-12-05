@@ -25,6 +25,15 @@ function client() {
     return { status: r.status, data };
   };
 }
+// 운영자: 처음 한 번 설치 키(ADMIN_TOKEN)로 최고 관리자 계정을 만들고, 이후 쿠키로 로그인해요
+let ownerApi;
+async function owner() {
+  if (ownerApi) return ownerApi;
+  ownerApi = client();
+  const r = await ownerApi('POST', '/api/admin/setup', { setupKey: 'admin-token-for-tests-123456', username: 'boss', password: 'strong-pass-2026' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  return ownerApi;
+}
 const AGREE = { age: true, terms: true, privacy: true, sensitive: true, marketing: false, ads: true, nightAds: false };
 const profile = (o = {}) => ({ nickname: '테스트', interestedIn: 'M', status: 'worker', field: 'IT·개발', job: '개발자', region: '서울 마포구', height: 170, interests: ['여행', '맛집', '커피'], bio: '안녕하세요 반가워요 잘 부탁해요', photos: [], ...o });
 
@@ -111,12 +120,13 @@ test('가입 → 추천 → 매칭 → 실시간 채팅 → 신고 → 탈퇴', 
   const rp = await B('POST', '/api/reports', { target: a.user.id, reason: '욕설·괴롭힘·성희롱', detail: '테스트' });
   assert.equal(rp.status, 200);
   assert.equal((await A('POST', `/api/matches/${b.user.id}/messages`, { text: '?' })).status, 404);
-  const reports = await fetch(base + '/api/admin/reports', { headers: { authorization: 'Bearer admin-token-for-tests-123456' } }).then(r => r.json());
+  const adm = await owner();
+  const reports = (await adm('GET', '/api/admin/reports')).data;
   assert.equal(reports.length, 1);
   assert.equal(reports[0].snapshot.messages[0].text, '안녕하세요!');
 
   // 운영자가 이용 제한하면 같은 사람(같은 CI)은 다시 가입할 수 없어요
-  await fetch(base + `/api/admin/reports/${reports[0].id}`, { method: 'POST', headers: { authorization: 'Bearer admin-token-for-tests-123456', 'content-type': 'application/json' }, body: JSON.stringify({ action: 'ban' }) });
+  assert.equal((await adm('POST', `/api/admin/reports/${reports[0].id}`, { action: 'ban' })).status, 200);
   assert.equal((await A('GET', '/api/me')).status, 401);
   const re = await client()('POST', '/api/identity/dev', { name: '홍길동', phone: '01055556666', gender: 'F', birth: '1995-05-05' });
   assert.equal(re.status, 403);
@@ -142,37 +152,59 @@ async function getCookie(api) {
   return c;
 }
 
-test('운영자 페이지: 토큰 확인 → 통계·회원 조회 → 이용 제한·해제 → 운영 기록', async () => {
-  const H = { authorization: 'Bearer admin-token-for-tests-123456' };
-  const admin = (method, url, body) => fetch(base + '/api/admin' + url, { method, headers: { ...H, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-    .then(async r => ({ status: r.status, data: await r.json() }));
-  const wrong = await fetch(base + '/api/admin/stats', { headers: { authorization: 'Bearer nope' } });
-  assert.equal(wrong.status, 404);
+test('운영자 페이지: 첫 계정 만들기 → 로그인·2단계 인증 → 권한 → 회원 관리 → 운영 기록', async () => {
+  const { totpAt } = require('../adminAuth');
+  const adm = await owner();
+  // 계정이 생긴 뒤에는 설치 키로 다시 만들 수 없어요
+  assert.equal((await client()('POST', '/api/admin/setup', { setupKey: 'admin-token-for-tests-123456', username: 'evil', password: 'another-pass-77' })).status, 409);
+  // 로그인 안 하면 막혀요, 틀린 비밀번호도 막혀요
+  assert.equal((await client()('GET', '/api/admin/stats')).status, 401);
+  assert.equal((await client()('POST', '/api/admin/login', { username: 'boss', password: 'wrong-password-1' })).status, 401);
+
+  // 2단계 인증 켜기 → 이후 로그인은 인증번호가 필요해요
+  const t = await adm('POST', '/api/admin/me/totp/start');
+  assert.equal((await adm('POST', '/api/admin/me/totp/enable', { code: '000000' })).status, 400);
+  assert.equal((await adm('POST', '/api/admin/me/totp/enable', { code: totpAt(t.data.secret, Math.floor(Date.now() / 30e3)) })).status, 200);
+  const l = client();
+  assert.deepEqual((await l('POST', '/api/admin/login', { username: 'boss', password: 'strong-pass-2026' })).data, { needOtp: true });
+  assert.equal((await l('GET', '/api/admin/me')).status, 401);
+  const ok = await l('POST', '/api/admin/login', { username: 'boss', password: 'strong-pass-2026', otp: totpAt(t.data.secret, Math.floor(Date.now() / 30e3) + 1) });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal((await l('GET', '/api/admin/me')).data.role, 'owner');
+
+  // 조회만 하는 계정은 이용 제한·계정 관리·기록을 못 해요
+  assert.equal((await adm('POST', '/api/admin/accounts', { username: 'helper', password: 'viewer-pass-2026', role: 'viewer' })).status, 200);
+  const v = client();
+  assert.equal((await v('POST', '/api/admin/login', { username: 'helper', password: 'viewer-pass-2026' })).status, 200);
+  assert.equal((await v('GET', '/api/admin/stats')).status, 200);
+  assert.equal((await v('GET', '/api/admin/accounts')).status, 403);
+  assert.equal((await v('GET', '/api/admin/logs')).status, 403);
 
   const u = client();
   await signup(u, { phone: '01024681357', gender: 'F', interestedIn: 'M', birth: '1993-03-13' });
   const me = (await u('GET', '/api/me')).data.user;
+  assert.equal((await v('POST', `/api/admin/users/${me.id}/ban`, {})).status, 403);
 
-  const st = await admin('GET', '/stats');
-  assert.equal(st.status, 200);
+  const st = await adm('GET', '/api/admin/stats');
   assert.ok(st.data.users >= 1 && st.data.signups.length === 14);
-
-  const list = await admin('GET', '/users?q=' + encodeURIComponent('테스트'));
+  const list = await adm('GET', '/api/admin/users?q=' + encodeURIComponent('테스트'));
   assert.ok(list.data.some(x => x.id === me.id));
   assert.ok(!('ci_hash' in list.data[0]) && !('birth' in list.data[0]), '민감한 값은 목록에 없어요');
+  assert.ok((await adm('GET', '/api/admin/users/' + me.id)).data.consents.length >= 4);
 
-  const detail = await admin('GET', '/users/' + me.id);
-  assert.equal(detail.data.name, me.name);
-  assert.ok(detail.data.consents.length >= 4);
-
-  assert.equal((await admin('POST', `/users/${me.id}/ban`, { reason: '테스트' })).status, 200);
+  assert.equal((await adm('POST', `/api/admin/users/${me.id}/ban`, { reason: '테스트' })).status, 200);
   assert.equal((await u('GET', '/api/me')).status, 401, '이용 제한하면 바로 로그아웃돼요');
-  assert.ok((await admin('GET', '/users?filter=banned')).data.some(x => x.id === me.id));
+  assert.equal((await adm('POST', `/api/admin/users/${me.id}/unban`, {})).status, 200);
 
-  assert.equal((await admin('POST', `/users/${me.id}/unban`, {})).status, 200);
-  assert.ok(!(await admin('GET', '/users?filter=banned')).data.some(x => x.id === me.id));
+  // 운영자 계정을 사용 중지하면 바로 로그아웃돼요. 마지막 최고 관리자는 지킬 수 있어요
+  const helper = (await adm('GET', '/api/admin/accounts')).data.find(a => a.username === 'helper');
+  assert.equal((await adm('PATCH', '/api/admin/accounts/' + helper.id, { disabled: true })).status, 200);
+  assert.equal((await v('GET', '/api/admin/stats')).status, 401);
+  const bossId = (await adm('GET', '/api/admin/me')).data.id;
+  assert.equal((await adm('PATCH', '/api/admin/accounts/' + bossId, { role: 'viewer' })).status, 400);
 
-  const logs = await admin('GET', '/logs');
-  const actions = logs.data.map(l => l.action);
-  for (const a of ['stats', 'users.list', 'users.view', 'users.ban', 'users.unban']) assert.ok(actions.includes(a), a + ' 기록');
+  const logs = (await adm('GET', '/api/admin/logs')).data;
+  const actions = logs.map(x => x.action);
+  for (const x of ['setup', 'login', 'login.fail', 'me.totp.on', 'accounts.create', 'users.ban', 'users.unban', 'accounts.update']) assert.ok(actions.includes(x), x + ' 기록');
+  assert.ok(logs.find(x => x.action === 'users.ban').admin === 'boss', '누가 했는지 남아요');
 });
