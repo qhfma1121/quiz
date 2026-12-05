@@ -1,0 +1,193 @@
+/* 첫눈 운영자 페이지 — styles.css 의 색·글꼴·버튼을 그대로 쓰고, 넓은 화면용 배치만 더해요. */
+.adm-body { background: var(--surface-2); }
+.adm-muted { color: var(--muted); }
+.adm-small { font-size: 13.5px; margin: 8px 0 0; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .88em; background: var(--surface-2); padding: 1px 6px; border-radius: 6px; }
+.btn-warn { background: var(--danger); color: #fff; }
+.btn-warn:hover { background: color-mix(in srgb, var(--danger) 88%, #000); }
+.linkish { background: none; border: 0; padding: 0; color: var(--text); font-weight: 800; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+.linkish:hover { text-decoration-color: currentColor; }
+
+/* 로그인 */
+.adm-login { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
+.adm-login-card { width: 100%; max-width: 400px; background: var(--surface); border-radius: 28px; padding: 32px 28px; box-shadow: var(--shadow); }
+.adm-login-card h1 { font-size: 24px; margin: 18px 0 8px; }
+.adm-login-card .adm-muted { margin: 0 0 20px; }
+.adm-label { display: block; font-weight: 700; font-size: 14px; color: var(--muted); margin: 0 0 8px; }
+.adm-back { display: block; text-align: center; margin-top: 18px; color: var(--muted); font-weight: 600; font-size: 14px; text-decoration: none; }
+.adm-brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 17px; letter-spacing: -.02em; }
+.adm-brand svg { color: var(--primary); }
+
+/* 틀 */
+.adm { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100dvh; }
+.adm-side { position: sticky; top: 0; height: 100dvh; background: var(--surface); padding: 22px 14px; display: flex; flex-direction: column; gap: 6px; }
+.adm-side .adm-brand { padding: 0 10px 14px; }
+.adm-demo { margin: 0 10px 10px; font-size: 12px; font-weight: 700; color: var(--primary); background: var(--primary-soft); border-radius: 8px; padding: 4px 8px; align-self: flex-start; }
+.adm-nav { display: grid; gap: 2px; }
+.adm-nav button, .adm-logout {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; border: 0; border-radius: 14px; background: none;
+  color: var(--muted); font-weight: 700; font-size: 15.5px; cursor: pointer; text-align: left; position: relative;
+}
+.adm-nav button:hover, .adm-logout:hover { background: var(--surface-2); color: var(--text); }
+.adm-nav button[aria-current="page"] { background: var(--surface-2); color: var(--text); }
+.adm-nav button[aria-current="page"] svg { color: var(--primary); }
+.adm-count { margin-left: auto; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: var(--danger); color: #fff; font-style: normal; font-size: 12px; font-weight: 800; display: grid; place-items: center; }
+.adm-count[hidden] { display: none; }
+.adm-logout { margin-top: auto; }
+.adm-main { min-width: 0; padding: 32px clamp(16px, 4vw, 48px) 64px; max-width: 1180px; width: 100%; outline: none; }
+.adm-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 20px; }
+.adm-head h1 { font-size: 26px; margin: 0 0 4px; }
+.adm-head p { margin: 0; font-size: 15px; }
+
+/* 카드·숫자 */
+.adm-card { background: var(--surface); border-radius: 22px; padding: 22px; }
+.adm-card h2 { font-size: 16.5px; margin: 0 0 14px; }
+.adm-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.adm-tile { background: var(--surface); border-radius: 22px; padding: 18px 20px; display: flex; flex-direction: column; gap: 2px; }
+.adm-tile-l { font-size: 14px; font-weight: 700; color: var(--muted); }
+.adm-tile strong { font-size: 30px; font-weight: 800; letter-spacing: -.03em; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.adm-tile-s { font-size: 13px; color: var(--muted); font-weight: 600; }
+.adm-tile.warn strong { color: var(--danger); }
+.adm-alert {
+  display: flex; align-items: center; gap: 10px; width: 100%; border: 0; cursor: pointer; text-align: left; margin-bottom: 12px;
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--danger); border-radius: 18px; padding: 16px 18px; font-weight: 700; font-size: 15.5px;
+}
+.adm-alert span { color: var(--text); }
+.adm-alert-go { margin-left: auto; color: var(--danger) !important; font-weight: 800; white-space: nowrap; }
+.adm-grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 12px; align-items: start; }
+.adm-col { display: grid; gap: 12px; }
+.adm-split { display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; align-items: center; font-size: 14.5px; font-weight: 600; padding: 6px 0; }
+.adm-split b { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13.5px; }
+.adm-meter { height: 10px; background: var(--surface-2); border-radius: 5px; overflow: hidden; }
+.adm-meter i { display: block; height: 100%; background: var(--primary); border-radius: 5px; }
+
+/* 막대그래프 */
+.adm-chart-box { position: relative; padding-bottom: 26px; }
+.adm-chart-box svg { width: 100%; height: 190px; display: block; overflow: visible; }
+.adm-chart-box .bar { cursor: default; outline: none; }
+.adm-chart-box .bar path { transition: opacity .15s; }
+.adm-chart-box svg:hover .bar path, .adm-chart-box svg:focus-within .bar path { opacity: .45; }
+.adm-chart-box .bar.on path { opacity: 1; }
+.bar-v { font-size: 12px; font-weight: 700; fill: var(--muted); }
+.adm-chart-x { position: absolute; left: 0; right: 0; bottom: 0; height: 18px; }
+.adm-chart-x span { position: absolute; transform: translateX(-50%); font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.adm-tip { position: absolute; top: -6px; transform: translate(-50%, -100%); background: var(--text); color: var(--bg); font-size: 13px; font-weight: 700; padding: 6px 10px; border-radius: 10px; white-space: nowrap; pointer-events: none; }
+.adm-table-view { margin-top: 10px; font-size: 14px; }
+.adm-table-view summary { cursor: pointer; color: var(--muted); font-weight: 700; }
+.adm-table-view table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.adm-table-view td, .adm-table-view th { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+
+/* 탭·검색 */
+.adm-seg { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+.adm-seg button { border: 0; background: var(--surface); color: var(--muted); font-weight: 700; padding: 9px 16px; border-radius: 12px; cursor: pointer; font-size: 14.5px; }
+.adm-seg button[aria-selected="true"] { background: var(--text); color: var(--bg); }
+.adm-search { position: relative; margin-bottom: 12px; max-width: 480px; }
+.adm-search .input { padding-left: 46px; background: var(--surface); }
+.adm-search-ic { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--muted); line-height: 0; }
+
+/* 신고 */
+.adm-list { display: grid; gap: 12px; }
+.adm-report h2 { font-size: 18px; margin: 10px 0 6px; }
+.adm-report-top { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.adm-who { margin: 0; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.adm-quote { margin: 12px 0 0; padding: 12px 16px; background: var(--surface-2); border-radius: 14px; font-weight: 500; }
+.adm-chat { margin-top: 12px; }
+.adm-chat summary, .adm-fold summary { cursor: pointer; font-weight: 700; color: var(--muted); font-size: 14.5px; padding: 4px 0; }
+.adm-chat-body { display: grid; gap: 8px; margin-top: 10px; padding: 14px; background: var(--surface-2); border-radius: 16px; max-height: 360px; overflow-y: auto; }
+.adm-msg { max-width: 80%; }
+.adm-msg p { margin: 2px 0; padding: 9px 13px; border-radius: 14px; background: var(--surface); font-size: 14.5px; white-space: pre-wrap; }
+.adm-msg.target .adm-msg-who { color: var(--danger); }
+.adm-msg.reporter { justify-self: end; text-align: right; }
+.adm-msg-who { font-size: 12px; font-weight: 700; color: var(--muted); }
+.adm-msg time { font-size: 11.5px; color: var(--muted); }
+.adm-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+.adm-actions .btn { min-height: 46px; padding: 0 18px; font-size: 15px; }
+.adm-badge { display: inline-flex; align-items: center; font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 8px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.adm-badge.open, .adm-badge.warn { background: color-mix(in srgb, #f59e0b 18%, var(--surface)); color: #b45309; }
+.adm-badge.banned { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); color: var(--danger); }
+.adm-badge.ok, .adm-badge.dismissed { background: color-mix(in srgb, var(--like) 14%, var(--surface)); color: var(--like); }
+
+/* 회원 목록 */
+.adm-users { list-style: none; padding: 0; margin: 8px 0 0; background: var(--surface); border-radius: 22px; overflow: hidden; }
+.adm-users li + li { border-top: 1px solid var(--surface-2); }
+.adm-users button { display: grid; grid-template-columns: 40px 1fr auto auto; gap: 14px; align-items: center; width: 100%; padding: 14px 18px; border: 0; background: none; cursor: pointer; text-align: left; }
+.adm-users button:hover { background: var(--surface-2); }
+.adm-av { border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-weight: 800; flex: none; }
+.adm-u-main { min-width: 0; }
+.adm-u-main b { font-weight: 800; }
+.adm-u-sub { display: block; color: var(--muted); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-u-tags { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.adm-u-time { font-size: 13px; min-width: 64px; text-align: right; }
+
+/* 회원 상세 서랍 */
+.adm-drawer-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 100; display: flex; justify-content: flex-end; animation: fade .2s; }
+.adm-drawer { width: min(520px, 100%); height: 100%; overflow-y: auto; background: var(--surface); padding: 24px 24px 0; position: relative; outline: none; animation: slidein .25s ease; }
+@keyframes slidein { from { transform: translateX(40px); opacity: 0; } }
+.adm-x { position: absolute; top: 14px; right: 14px; }
+.adm-profile { display: flex; gap: 16px; align-items: center; padding-right: 40px; }
+.adm-profile h2 { margin: 0; font-size: 21px; }
+.adm-profile p { margin: 2px 0 6px; font-size: 14.5px; }
+.adm-profile .adm-u-tags { justify-content: flex-start; }
+.adm-photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 18px 0 4px; }
+.adm-photos p { grid-column: 1 / -1; }
+.adm-ph { aspect-ratio: 3 / 4; border-radius: 14px; background: var(--surface-2); overflow: hidden; display: grid; place-items: center; font-size: 12px; color: var(--muted); }
+.adm-ph img { width: 100%; height: 100%; object-fit: cover; }
+.adm-sec { padding: 18px 0; border-top: 1px solid var(--surface-2); }
+.adm-sec h3 { font-size: 15.5px; margin: 0 0 10px; }
+.adm-sec dl { margin: 0; display: grid; gap: 8px; }
+.adm-kv { display: grid; grid-template-columns: 120px 1fr; gap: 12px; font-size: 14.5px; }
+.adm-kv dt { color: var(--muted); font-weight: 600; }
+.adm-kv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.adm-mini { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.adm-mini div { background: var(--surface-2); border-radius: 14px; padding: 10px 6px; text-align: center; }
+.adm-mini b { display: block; font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.adm-mini span { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+.adm-mini-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.adm-mini-list li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 14px; font-weight: 600; }
+.adm-mini-list li .adm-muted { font-size: 12.5px; font-weight: 500; width: 100%; }
+.adm-drawer-foot { position: sticky; bottom: 0; background: var(--surface); padding: 14px 0 calc(18px + env(safe-area-inset-bottom)); border-top: 1px solid var(--surface-2); }
+
+/* 확인 창 */
+.adm-modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .4); z-index: 300; display: grid; place-items: center; padding: 16px; animation: fade .15s; }
+.adm-modal { width: min(420px, 100%); background: var(--surface); border-radius: 24px; padding: 24px; box-shadow: var(--shadow); }
+.adm-modal h2 { font-size: 19px; margin: 0 0 8px; }
+.adm-modal p { margin: 0 0 16px; font-size: 15px; }
+.adm-modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+
+/* 기록 표 */
+.adm-table-wrap { padding: 8px 4px; overflow-x: auto; }
+.adm-table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+.adm-table th { text-align: left; color: var(--muted); font-weight: 700; font-size: 13px; padding: 10px 14px; }
+.adm-table td { padding: 12px 14px; border-top: 1px solid var(--surface-2); white-space: nowrap; font-weight: 600; }
+
+/* 비어 있음·불러오는 중 */
+.adm-empty { background: var(--surface); border-radius: 22px; padding: 48px 16px; text-align: center; color: var(--muted); font-weight: 600; }
+.adm-empty svg { color: var(--like); }
+.adm-empty p { margin: 8px 0 14px; }
+.adm-loading { display: flex; gap: 6px; justify-content: center; padding: 48px 0; }
+.adm-loading span { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
+.adm-loading span:nth-child(2) { animation-delay: .2s; } .adm-loading span:nth-child(3) { animation-delay: .4s; }
+
+/* 좁은 화면: 메뉴를 위쪽 가로줄로 */
+@media (max-width: 860px) {
+  .adm { grid-template-columns: minmax(0, 1fr); }
+  .adm-side { position: sticky; top: 0; z-index: 20; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 10px 12px; gap: 4px; }
+  .adm-side .adm-brand { padding: 0 6px; margin-right: auto; }
+  .adm-demo { order: 3; margin: 0 6px; }
+  .adm-nav { order: 4; width: 100%; display: flex; overflow-x: auto; gap: 4px; }
+  .adm-nav button { width: auto; flex: none; padding: 9px 12px; font-size: 14.5px; }
+  .adm-logout { width: auto; margin: 0; padding: 9px 10px; }
+  .adm-logout span { display: none; }
+  .adm-main { padding-top: 20px; }
+  .adm-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .adm-tiles { grid-template-columns: 1fr 1fr; }
+  .adm-tile strong { font-size: 25px; }
+  .adm-users button { grid-template-columns: 40px 1fr auto; padding: 12px 14px; }
+  .adm-u-time { display: none; }
+  .adm-mini { grid-template-columns: repeat(3, 1fr); }
+  .adm-kv { grid-template-columns: 96px 1fr; }
+  .adm-drawer { padding: 20px 16px 0; }
+  .adm-head h1 { font-size: 23px; }
+}

@@ -1613,7 +1613,8 @@ function renderSettings() {
     <div class="card-box"><h3>정보</h3>
       <div class="row-item"><a href="#/terms">이용약관</a></div>
       <div class="row-item"><a href="#/privacy"><strong>개인정보 처리방침</strong></a></div>
-      <div class="row-item"><a href="#/">서비스 소개 페이지</a></div></div>
+      <div class="row-item"><a href="#/">서비스 소개 페이지</a></div>
+      ${SERVER ? '' : '<div class="row-item"><div><a href="admin.html">운영자 페이지 둘러보기</a><div class="sub">체험판에서는 예시 데이터로 보여요. 실제 서버에서는 운영자 토큰이 있어야 열려요.</div></div></div>'}</div>
     <div class="card-box"><h3>계정</h3>
       <p style="margin:0 0 12px;color:var(--muted);font-size:14px">${SERVER ? '탈퇴하면 프로필, 사진, 매칭, 대화가 바로 지워져요.' : '체험판은 모든 정보가 이 기기에만 저장돼요.'}</p>
       ${SERVER ? '<button class="btn btn-ghost btn-block" type="button" id="s-logout" style="margin-bottom:8px">로그아웃</button>' : ''}

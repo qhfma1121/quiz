@@ -141,3 +141,38 @@ async function getCookie(api) {
   global.fetch = orig;
   return c;
 }
+
+test('운영자 페이지: 토큰 확인 → 통계·회원 조회 → 이용 제한·해제 → 운영 기록', async () => {
+  const H = { authorization: 'Bearer admin-token-for-tests-123456' };
+  const admin = (method, url, body) => fetch(base + '/api/admin' + url, { method, headers: { ...H, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    .then(async r => ({ status: r.status, data: await r.json() }));
+  const wrong = await fetch(base + '/api/admin/stats', { headers: { authorization: 'Bearer nope' } });
+  assert.equal(wrong.status, 404);
+
+  const u = client();
+  await signup(u, { phone: '01024681357', gender: 'F', interestedIn: 'M', birth: '1993-03-13' });
+  const me = (await u('GET', '/api/me')).data.user;
+
+  const st = await admin('GET', '/stats');
+  assert.equal(st.status, 200);
+  assert.ok(st.data.users >= 1 && st.data.signups.length === 14);
+
+  const list = await admin('GET', '/users?q=' + encodeURIComponent('테스트'));
+  assert.ok(list.data.some(x => x.id === me.id));
+  assert.ok(!('ci_hash' in list.data[0]) && !('birth' in list.data[0]), '민감한 값은 목록에 없어요');
+
+  const detail = await admin('GET', '/users/' + me.id);
+  assert.equal(detail.data.name, me.name);
+  assert.ok(detail.data.consents.length >= 4);
+
+  assert.equal((await admin('POST', `/users/${me.id}/ban`, { reason: '테스트' })).status, 200);
+  assert.equal((await u('GET', '/api/me')).status, 401, '이용 제한하면 바로 로그아웃돼요');
+  assert.ok((await admin('GET', '/users?filter=banned')).data.some(x => x.id === me.id));
+
+  assert.equal((await admin('POST', `/users/${me.id}/unban`, {})).status, 200);
+  assert.ok(!(await admin('GET', '/users?filter=banned')).data.some(x => x.id === me.id));
+
+  const logs = await admin('GET', '/logs');
+  const actions = logs.data.map(l => l.action);
+  for (const a of ['stats', 'users.list', 'users.view', 'users.ban', 'users.unban']) assert.ok(actions.includes(a), a + ' 기록');
+});

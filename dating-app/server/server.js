@@ -91,6 +91,7 @@ setInterval(() => {
   db.prepare('DELETE FROM identity_requests WHERE created_at < ?').run(t - 3600e3);
   // 보관 기간이 끝난 기록 파기 (개인정보 처리방침 2항)
   db.prepare('DELETE FROM access_logs WHERE at < ?').run(t - 92 * 864e5);
+  db.prepare('DELETE FROM admin_logs WHERE at < ?').run(t - 2 * 365 * 864e5);
   db.prepare("DELETE FROM reports WHERE status != 'open' AND handled_at < ?").run(t - 365 * 864e5);
   db.prepare('DELETE FROM consents WHERE at < ? AND user_id NOT IN (SELECT id FROM users)').run(t - 3 * 365 * 864e5);
 }, 10 * 60e3).unref();
@@ -533,32 +534,147 @@ route('POST', '/api/reports', ({ req, body }) => {
   return { ok: true };
 });
 
-// 운영자용 — 신고 확인과 이용 제한 (ADMIN_TOKEN 이 있을 때만)
-function needAdmin(req) {
+// 운영자용 — 대시보드·회원·신고 관리 (ADMIN_TOKEN 이 있을 때만, 모든 조회·처리는 admin_logs 에 기록)
+function needAdmin(req, action, target) {
+  const ip = clientIp(req);
   const t = String(req.headers.authorization || '').replace(/^Bearer /, '');
-  if (!env.ADMIN_TOKEN || env.ADMIN_TOKEN.length < 24 || !crypto.timingSafeEqual(Buffer.from(sha(t)), Buffer.from(sha(env.ADMIN_TOKEN)))) throw new HttpError(404, '없는 주소예요.');
+  const ok = env.ADMIN_TOKEN && env.ADMIN_TOKEN.length >= 24 && crypto.timingSafeEqual(Buffer.from(sha(t)), Buffer.from(sha(env.ADMIN_TOKEN)));
+  if (!ok) { limit('adm:' + ip, 10, 15 * 60e3); throw new HttpError(404, '없는 주소예요.'); }
+  if (action) db.prepare('INSERT INTO admin_logs (ip, action, target, at) VALUES (?, ?, ?, ?)').run(ip, action, target == null ? null : String(target), now());
 }
+const DAY = 864e5;
+const startOfDay = t => { const d = new Date(t + 9 * 3600e3); d.setUTCHours(0, 0, 0, 0); return d.getTime() - 9 * 3600e3; }; // 한국 시간 기준
+const count = (sql, ...a) => db.prepare(sql).get(...a).n;
+function adminUserRow(u) {
+  return {
+    id: u.id, name: u.nickname, age: calcAge(u.birth), gender: u.gender, region: u.region, status: u.status, field: u.field, job: u.job,
+    verified: u.verified_type || null, banned: !!u.banned, photos: JSON.parse(u.photos).length, hue: hue(u.id),
+    joinedAt: u.created_at, lastSeen: u.last_seen, reports: u.reports ?? 0,
+  };
+}
+route('GET', '/api/admin/stats', ({ req }) => {
+  needAdmin(req, 'stats');
+  const t = now(), today = startOfDay(t);
+  const signups = [];
+  for (let i = 13; i >= 0; i--) {
+    const s0 = today - i * DAY;
+    signups.push({ day: s0, n: count('SELECT COUNT(*) n FROM users WHERE created_at >= ? AND created_at < ?', s0, s0 + DAY) });
+  }
+  const group = col => Object.fromEntries(db.prepare(`SELECT ${col} k, COUNT(*) n FROM users WHERE banned = 0 GROUP BY ${col}`).all().map(r => [r.k, r.n]));
+  return {
+    users: count('SELECT COUNT(*) n FROM users WHERE banned = 0'),
+    banned: count('SELECT COUNT(*) n FROM banned'),
+    today: count('SELECT COUNT(*) n FROM users WHERE created_at >= ?', today),
+    week: count('SELECT COUNT(*) n FROM users WHERE created_at >= ?', t - 7 * DAY),
+    active: count('SELECT COUNT(*) n FROM users WHERE banned = 0 AND last_seen >= ?', t - DAY),
+    online: streams.size,
+    matches: count('SELECT COUNT(*) n FROM matches'),
+    matchesToday: count('SELECT COUNT(*) n FROM matches WHERE created_at >= ?', today),
+    messagesToday: count('SELECT COUNT(*) n FROM messages WHERE at >= ?', today),
+    likes: count("SELECT COUNT(*) n FROM swipes WHERE action = 'like'"),
+    openReports: count("SELECT COUNT(*) n FROM reports WHERE status = 'open'"),
+    verified: count('SELECT COUNT(*) n FROM users WHERE banned = 0 AND verified_type IS NOT NULL'),
+    gender: group('gender'), status: group('status'), signups,
+  };
+});
+route('GET', '/api/admin/users', ({ req, url }) => {
+  needAdmin(req, 'users.list', url.searchParams.get('q') || null);
+  const q = str(url.searchParams.get('q'), 40), f = url.searchParams.get('filter') || 'all';
+  const where = ['1=1'], args = [];
+  if (q) { where.push('(u.nickname LIKE ? OR u.id = ? OR u.job LIKE ? OR u.region LIKE ?)'); args.push(`%${q}%`, q, `%${q}%`, `%${q}%`); }
+  if (f === 'banned') where.push('u.banned = 1');
+  else if (f === 'verified') where.push('u.verified_type IS NOT NULL AND u.banned = 0');
+  else if (f === 'reported') where.push('(SELECT COUNT(*) FROM reports r WHERE r.target = u.id) > 0');
+  else if (f === 'active') where.push('u.banned = 0');
+  const rows = db.prepare(`SELECT u.*, (SELECT COUNT(*) FROM reports r WHERE r.target = u.id) reports FROM users u WHERE ${where.join(' AND ')} ORDER BY u.created_at DESC LIMIT 200`).all(...args);
+  return rows.map(adminUserRow);
+});
+route('GET', '/api/admin/users/:id', ({ req, params }) => {
+  needAdmin(req, 'users.view', params.id);
+  const u = db.prepare('SELECT u.*, (SELECT COUNT(*) FROM reports r WHERE r.target = u.id) reports FROM users u WHERE u.id = ?').get(params.id);
+  if (!u) throw new HttpError(404, '회원을 찾을 수 없어요.');
+  const nick = id => (db.prepare('SELECT nickname FROM users WHERE id = ?').get(id) || {}).nickname || '(탈퇴)';
+  return {
+    ...adminUserRow(u),
+    interestedIn: u.interested_in, height: u.height, interests: JSON.parse(u.interests), bio: u.bio, prompt: u.prompt || '',
+    photoFiles: JSON.parse(u.photos), orgDomain: u.org_domain, sameOrgOk: u.same_org_ok, verifiedAt: u.verified_at,
+    marketing: !!u.marketing, ads: !!u.ads, nightAds: !!u.night_ads,
+    counts: {
+      likesSent: count("SELECT COUNT(*) n FROM swipes WHERE user_id = ? AND action = 'like'", u.id),
+      likesGot: count("SELECT COUNT(*) n FROM swipes WHERE target_id = ? AND action = 'like'", u.id),
+      matches: count('SELECT COUNT(*) n FROM matches WHERE a = ? OR b = ?', u.id, u.id),
+      messages: count('SELECT COUNT(*) n FROM messages WHERE sender = ?', u.id),
+      blockedBy: count('SELECT COUNT(*) n FROM blocks WHERE target_id = ?', u.id),
+    },
+    reportsGot: db.prepare('SELECT id, reporter, reason, detail, status, at FROM reports WHERE target = ? ORDER BY id DESC LIMIT 50').all(u.id).map(r => ({ ...r, reporterName: r.reporter ? nick(r.reporter) : '(탈퇴)' })),
+    reportsMade: db.prepare('SELECT id, target, reason, status, at FROM reports WHERE reporter = ? ORDER BY id DESC LIMIT 50').all(u.id).map(r => ({ ...r, targetName: r.target ? nick(r.target) : '(탈퇴)' })),
+    consents: db.prepare('SELECT item, version, agreed, at FROM consents WHERE user_id = ? ORDER BY id DESC LIMIT 30').all(u.id),
+    access: db.prepare('SELECT ip, kind, at FROM access_logs WHERE user_id = ? ORDER BY at DESC LIMIT 10').all(u.id),
+  };
+});
+function banUser(u, reason) {
+  tx(db, () => {
+    if (u.ci_hash) db.prepare('INSERT OR REPLACE INTO banned (ci_hash, reason, at) VALUES (?, ?, ?)').run(u.ci_hash, reason, now());
+    db.prepare('UPDATE users SET banned = 1 WHERE id = ?').run(u.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
+    db.prepare("UPDATE reports SET status = 'banned', handled_at = ? WHERE target = ? AND status = 'open'").run(now(), u.id);
+  });
+  for (const res of streams.get(u.id) || []) res.end();
+  for (const m of db.prepare('SELECT a, b FROM matches WHERE a = ? OR b = ?').all(u.id, u.id)) push(m.a === u.id ? m.b : m.a, { type: 'gone', id: u.id });
+}
+route('POST', '/api/admin/users/:id/ban', ({ req, params, body }) => {
+  needAdmin(req, 'users.ban', params.id);
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(params.id);
+  if (!u) throw new HttpError(404, '회원을 찾을 수 없어요.');
+  banUser(u, str(body.reason, 200) || '운영 정책 위반');
+  return { ok: true };
+});
+route('POST', '/api/admin/users/:id/unban', ({ req, params }) => {
+  needAdmin(req, 'users.unban', params.id);
+  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(params.id);
+  if (!u) throw new HttpError(404, '회원을 찾을 수 없어요.');
+  tx(db, () => {
+    if (u.ci_hash) db.prepare('DELETE FROM banned WHERE ci_hash = ?').run(u.ci_hash);
+    db.prepare('UPDATE users SET banned = 0 WHERE id = ?').run(u.id);
+  });
+  return { ok: true };
+});
+route('GET', '/api/admin/photos/:file', ({ req, res, params }) => {
+  needAdmin(req, 'photos.view', params.file);
+  if (!/^[A-Za-z0-9_-]+\.jpg$/.test(params.file)) throw new HttpError(404, '사진이 없어요.');
+  const f = path.join(UPLOAD_DIR, params.file);
+  if (!fs.existsSync(f)) throw new HttpError(404, '사진이 없어요.');
+  return { data: 'data:image/jpeg;base64,' + fs.readFileSync(f).toString('base64') };
+});
 route('GET', '/api/admin/reports', ({ req, url }) => {
-  needAdmin(req);
   const st = url.searchParams.get('status') || 'open';
-  return db.prepare('SELECT id, target, reason, detail, snapshot, status, at FROM reports WHERE status = ? ORDER BY id DESC LIMIT 100').all(st)
-    .map(r => ({ ...r, snapshot: JSON.parse(r.snapshot) }));
+  needAdmin(req, 'reports.list', st);
+  const nick = id => (id && (db.prepare('SELECT nickname FROM users WHERE id = ?').get(id) || {}).nickname) || '(탈퇴)';
+  const sql = st === 'all' ? 'SELECT * FROM reports ORDER BY id DESC LIMIT 200' : 'SELECT * FROM reports WHERE status = ? ORDER BY id DESC LIMIT 200';
+  return db.prepare(sql).all(...(st === 'all' ? [] : [st])).map(r => ({
+    id: r.id, target: r.target, targetName: nick(r.target), reporter: r.reporter, reporterName: nick(r.reporter),
+    reason: r.reason, detail: r.detail, snapshot: JSON.parse(r.snapshot), status: r.status, at: r.at, handledAt: r.handled_at,
+    targetReports: r.target_ci_hash ? count('SELECT COUNT(*) n FROM reports WHERE target_ci_hash = ?', r.target_ci_hash) : 1,
+  }));
 });
 route('POST', '/api/admin/reports/:id', ({ req, params, body }) => {
-  needAdmin(req);
+  needAdmin(req, 'reports.' + (body.action === 'ban' ? 'ban' : 'dismiss'), params.id);
   const r = db.prepare('SELECT * FROM reports WHERE id = ?').get(+params.id);
   if (!r) throw new HttpError(404, '신고를 찾을 수 없어요.');
   if (body.action === 'ban') {
+    const u = r.target && db.prepare('SELECT * FROM users WHERE id = ?').get(r.target);
+    const reason = str(body.reason, 200) || r.reason;
+    if (u) banUser(u, reason);
     tx(db, () => {
-      db.prepare('INSERT OR REPLACE INTO banned (ci_hash, reason, at) VALUES (?, ?, ?)').run(r.target_ci_hash, str(body.reason, 200) || r.reason, now());
-      if (r.target) {
-        db.prepare('UPDATE users SET banned = 1 WHERE id = ?').run(r.target);
-        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(r.target);
-      }
+      db.prepare('INSERT OR REPLACE INTO banned (ci_hash, reason, at) VALUES (?, ?, ?)').run(r.target_ci_hash, reason, now());
       db.prepare("UPDATE reports SET status = 'banned', handled_at = ? WHERE target_ci_hash = ? AND status = 'open'").run(now(), r.target_ci_hash);
     });
   } else db.prepare("UPDATE reports SET status = 'dismissed', handled_at = ? WHERE id = ?").run(now(), r.id);
   return { ok: true };
+});
+route('GET', '/api/admin/logs', ({ req }) => {
+  needAdmin(req);
+  return db.prepare('SELECT ip, action, target, at FROM admin_logs ORDER BY id DESC LIMIT 200').all();
 });
 
 /* ---------------- HTTP 서버 ---------------- */

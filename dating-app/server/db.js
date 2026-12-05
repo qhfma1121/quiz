@@ -125,6 +125,13 @@ function open(dataDir) {
       at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS access_logs_at ON access_logs(at);
+    CREATE TABLE IF NOT EXISTS admin_logs ( -- 개인정보 안전성 확보조치 기준: 운영자 접속·처리 기록 2년 보관
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ip TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target TEXT,
+      at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS banned (
       ci_hash TEXT PRIMARY KEY,
       reason TEXT NOT NULL,
