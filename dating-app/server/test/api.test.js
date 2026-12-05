@@ -1,5 +1,5 @@
 'use strict';
-// 서버 API 통합 테스트: 개발용 본인인증으로 두 사람이 가입 → 좋아요 → 매칭 → 채팅 → 신고·차단 → 탈퇴
+// 서버 API 통합 테스트: 개발용 본인인증으로 두 사람이 가입 → 운영자 소개 → 매칭 → 채팅 → 신고·차단 → 탈퇴
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -67,7 +67,7 @@ test('필수 동의 없이는 가입할 수 없어요', async () => {
   assert.match(r.data.error, /필수/);
 });
 
-test('가입 → 추천 → 매칭 → 실시간 채팅 → 신고 → 탈퇴', async () => {
+test('가입 → 운영자 소개 → 매칭 → 실시간 채팅 → 신고 → 탈퇴', async () => {
   const A = client(), B = client(), C = client();
   const a = await signup(A, { phone: '01055556666', gender: 'F', interestedIn: 'M', email: 'a@hanbit.co.kr', sameOrgOk: false });
   assert.equal(a.user.verified.domain, 'hanbit.co.kr');
@@ -81,15 +81,21 @@ test('가입 → 추천 → 매칭 → 실시간 채팅 → 신고 → 탈퇴', 
   assert.equal(li.data.login, true);
   assert.equal((await again('GET', '/api/me')).data.user.id, a.user.id);
 
-  // A에게 B는 보이고, 같은 회사 C는 (A가 피하고 싶다고 해서) 안 보여요
-  let d = (await A('GET', '/api/discover')).data;
-  assert.deepEqual(d.pool.map(p => p.id), [b.user.id]);
-  assert.equal(d.hiddenByMe, 1);
-  assert.equal(d.pool[0].birth, undefined, '생년월일은 남에게 보내지 않아요');
-  // A가 괜찮다고 바꾸면 C도 보여요
+  // 운영자 후보 목록: A에게 B는 나오고, 같은 회사 C는 (A가 피하고 싶다고 해서) 안 나와요
+  const adm0 = await owner();
+  let cand = (await adm0('GET', '/api/admin/match/candidates/' + a.user.id)).data;
+  assert.deepEqual(cand.candidates.map(p => p.id), [b.user.id]);
+  assert.ok(cand.candidates[0].good.length, '어울리는 이유를 보여 줘요');
+  // A가 괜찮다고 바꾸면 C도 후보에 나와요
   await A('PATCH', '/api/me', { avoidKnown: false });
-  d = (await A('GET', '/api/discover')).data;
-  assert.equal(d.pool.length, 2);
+  cand = (await adm0('GET', '/api/admin/match/candidates/' + a.user.id)).data;
+  assert.equal(cand.candidates.length, 2);
+  // 원하는 나이 밖이면 후보에서 빠져요
+  await B('PATCH', '/api/me', { prefs: { ageMin: 19, ageMax: 22 } });
+  assert.ok(!(await adm0('GET', '/api/admin/match/candidates/' + a.user.id)).data.candidates.some(p => p.id === b.user.id));
+  await B('PATCH', '/api/me', { prefs: { ageMin: 19, ageMax: 45, maxDist: 100 } });
+  const q = (await adm0('GET', '/api/admin/match/queue')).data;
+  assert.ok(q.queue.some(u => u.id === a.user.id), '소개 대기 목록');
 
   // 실시간 이벤트 듣기 (B)
   const ac = new AbortController();
@@ -101,9 +107,26 @@ test('가입 → 추천 → 매칭 → 실시간 채팅 → 신고 → 탈퇴', 
     for (;;) { const { value, done } = await reader.read(); if (done) break; for (const m of dec.decode(value).matchAll(/data: (.*)\n/g)) events.push(JSON.parse(m[1])); }
   }).catch(() => {});
 
-  assert.equal((await B('POST', '/api/swipes', { target: a.user.id, action: 'like' })).data.match, false);
-  const m = await A('POST', '/api/swipes', { target: b.user.id, action: 'like' });
+  // 운영자가 A와 B를 소개해요
+  assert.equal((await adm0('POST', '/api/admin/intros', { a: a.user.id, b: b.user.id, note: '' })).status, 400, '한마디는 꼭');
+  const made = await adm0('POST', '/api/admin/intros', { a: a.user.id, b: b.user.id, note: '두 분 모두 여행을 좋아해요.' });
+  assert.equal(made.status, 200, JSON.stringify(made.data));
+  assert.equal((await adm0('POST', '/api/admin/intros', { a: a.user.id, b: c.user.id, note: '또 소개해요' })).status, 409, '답을 기다리는 소개가 있으면 더 못 보내요');
+  const ai = (await A('GET', '/api/me')).data.intros;
+  assert.equal(ai.length, 1);
+  assert.equal(ai[0].person.id, b.user.id);
+  assert.equal(ai[0].note, '두 분 모두 여행을 좋아해요.');
+  assert.equal(ai[0].person.birth, undefined, '생년월일은 남에게 보내지 않아요');
+  // C는 소개받지 않았으니 답할 수 없어요
+  assert.equal((await C('POST', '/api/intros/' + made.data.id, { answer: 'yes' })).status, 404);
+  const r1 = await B('POST', '/api/intros/' + made.data.id, { answer: 'yes' });
+  assert.equal(r1.data.match, false);
+  assert.equal(r1.data.intros[0].mine, 'yes', '상대 답을 기다려요');
+  assert.equal((await B('POST', '/api/intros/' + made.data.id, { answer: 'no' })).status, 409, '답은 한 번만');
+  const m = await A('POST', '/api/intros/' + made.data.id, { answer: 'yes' });
   assert.equal(m.data.match, true);
+  assert.equal(m.data.intros.length, 0);
+  assert.ok(m.data.matches[b.user.id]);
   const sent = await A('POST', `/api/matches/${b.user.id}/messages`, { text: '안녕하세요!' });
   assert.equal(sent.status, 200);
   await new Promise(r => setTimeout(r, 200));
@@ -221,8 +244,11 @@ test('성격·MBTI·체형·몸무게: 목록 밖 값은 버리고, 숨긴 몸�
   assert.deepEqual(mine.personality, ['다정한', '유쾌한', '차분한'], '최대 3개, 목록 안에서만');
   assert.equal(mine.weight, 50);
   assert.equal(mine.smoke, '');
-  const seen = (await Y('GET', '/api/discover')).data.pool.find(p => p.name === '테스트' && p.details && p.details.mbti === 'ENFP');
-  assert.ok(seen, '상대 추천 목록에 보여요');
+  const adm = await owner();
+  const xs = (await X('GET', '/api/me')).data.user.id, ys = (await Y('GET', '/api/me')).data.user.id;
+  assert.equal((await adm('POST', '/api/admin/intros', { a: xs, b: ys, note: '잘 어울릴 것 같아요.' })).status, 200);
+  const seen = (await Y('GET', '/api/me')).data.intros.map(i => i.person).find(p => p.details && p.details.mbti === 'ENFP');
+  assert.ok(seen, '소개받은 상대 프로필에 보여요');
   assert.ok(!('weight' in seen.details), '숨긴 몸무게는 빠져요');
   assert.equal(seen.details.body, '슬림');
 });

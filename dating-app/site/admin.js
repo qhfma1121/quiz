@@ -20,6 +20,7 @@ const I = {
   shield: '<path d="M12 3 4 6v6c0 5 3.4 8.4 8 9 4.6-.6 8-4 8-9V6z"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 9.2-9.2M17 6l3 3M14 9l2 2"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const STATUS_LABEL = { student: '대학생', worker: '직장인', other: '그 외' };
@@ -31,11 +32,12 @@ const ACTION_LABEL = {
   'reports.ban': '신고 처리 · 이용 제한', 'reports.dismiss': '신고 처리 · 문제 없음',
   setup: '첫 운영자 계정 만들기', login: '로그인', 'login.fail': '로그인 실패', 'me.password': '내 비밀번호 변경',
   'me.totp.on': '2단계 인증 켬', 'me.totp.off': '2단계 인증 끔', 'accounts.create': '운영자 계정 추가',
+  'match.queue': '소개 대기 목록 조회', 'match.candidates': '소개 후보 조회', 'intros.create': '소개 보내기', 'intros.list': '보낸 소개 조회',
   'accounts.update': '운영자 계정 변경', 'accounts.delete': '운영자 계정 삭제', 'cli.reset': '서버에서 비밀번호 초기화',
 };
 const ROLES = { owner: ['최고 관리자', '모든 기능 + 운영자 계정 관리 + 운영 기록'], manager: ['처리 담당', '조회 + 신고 처리·이용 제한 + 사진 열람'], viewer: ['조회만', '대시보드·신고·회원 조회만'] };
 
-const ui = { mode: null, me: null, tab: 'dash', userFilter: 'all', userQuery: '', reportStatus: 'open', openUser: null };
+const ui = { mode: null, me: null, tab: 'dash', matchView: 'queue', pick: null, userFilter: 'all', userQuery: '', reportStatus: 'open', openUser: null };
 
 /* ---------------- 날짜·숫자 ---------------- */
 const fmtN = n => Number(n || 0).toLocaleString('ko-KR');
@@ -81,7 +83,18 @@ const Demo = (() => {
     joinedAt: t0 - ((i * 7) % 14) * DAY - i * 3.1e6, lastSeen: t0 - (i % 5) * 3.6e6 * (i % 3 + 1), reports: 0,
     interestedIn: p.gender === 'F' ? 'M' : 'F', height: p.height, details: p.details, interests: p.interests, bio: p.bio, prompt: p.prompt ? p.prompt.a : '',
     orgDomain: p.orgDomain, sameOrgOk: p.sameOrgOk ? 1 : 0, marketing: i % 2 === 0, ads: i % 3 === 0, nightAds: false,
+    prefs: { ageMin: Math.max(19, p.age - 6), ageMax: p.age + 6, maxDist: 100 }, introPause: p.id === 'p9',
   }));
+  // 예시 소개 기록
+  const H = 3.6e6;
+  const intros = [
+    { id: 'i3', a: 'p1', b: 'm1', note: "두 분 모두 '사진'과 '여행'에 관심이 많아요. 편하게 이야기 나눠 보세요.", ansA: 'yes', ansB: 'yes', at: t0 - 4 * DAY, admin: 'owner' },
+    { id: 'i2', a: 'p2', b: 'm2', note: "두 분 모두 '러닝'을 좋아하고 서울에 살아서 만나기도 편해요.", ansA: 'yes', ansB: null, at: t0 - 20 * H, admin: 'owner' },
+    { id: 'i1', a: 'p3', b: 'm3', note: '둘 다 차분한 편이에요. 서로 다른 매력이 잘 어울릴 것 같아요.', ansA: 'no', ansB: 'yes', reasonA: '거리가 멀어요', at: t0 - 6 * DAY, admin: 'owner' },
+  ].map(i => ({ ...i, expiresAt: i.at + INTRO_DAYS * DAY }));
+  const introStatus = i => i.ansA === 'no' || i.ansB === 'no' ? 'declined' : i.ansA === 'yes' && i.ansB === 'yes' ? 'matched' : Date.now() > i.expiresAt ? 'expired' : 'waiting';
+  const busyIds = () => new Set(intros.filter(i => introStatus(i) === 'waiting').flatMap(i => [i.a, i.b]));
+  const wants = (x, y) => (x.interestedIn === 'A' || x.interestedIn === y.gender) && (y.interestedIn === 'A' || y.interestedIn === x.gender);
   const byId = id => users.find(u => u.id === id);
   const reports = [
     { id: 3, target: 'm7', reporter: 'p2', reason: '돈을 요구하거나 사기로 의심돼요', detail: '투자 앱을 깔라고 계속 권해요.', status: 'open', at: t0 - 2.1 * 3.6e6,
@@ -99,7 +112,8 @@ const Demo = (() => {
   const sync = () => users.forEach(u => { u.reports = reports.filter(r => r.target === u.id).length; });
   sync();
   const log = (action, target) => logs.unshift({ ip: '체험 모드', admin: 'owner', action, target: target ?? null, at: Date.now() });
-  const strip = u => { const { interestedIn, height, details, interests, bio, prompt, orgDomain, sameOrgOk, marketing, ads, nightAds, ...row } = u; return row; };
+  const strip = u => { const { interestedIn, height, details, interests, bio, prompt, orgDomain, sameOrgOk, marketing, ads, nightAds, prefs, introPause, ...row } = u; return row; };
+  const introRow = u => ({ ...strip(u), interestedIn: u.interestedIn, prefs: u.prefs, interests: u.interests, details: u.details, bio: u.bio });
   function handle(method, path, body = {}) {
     const [p, qs] = path.split('?'), q = new URLSearchParams(qs || '');
     let m;
@@ -112,7 +126,8 @@ const Demo = (() => {
       });
       const group = k => live.reduce((o, u) => ((o[u[k]] = (o[u[k]] || 0) + 1), o), {});
       return { users: live.length, banned: users.length - live.length, today: signups[13].n, week: signups.slice(7).reduce((a, b) => a + b.n, 0),
-        active: live.filter(u => t0 - u.lastSeen < DAY).length, online: 4, matches: 37, matchesToday: 5, messagesToday: 128, likes: 412,
+        active: live.filter(u => t0 - u.lastSeen < DAY).length, online: 4, matches: 37, matchesToday: 5, messagesToday: 128,
+        intros: intros.length + 58, introsToday: intros.filter(i => i.at >= day.getTime()).length + 3, introsWaiting: busyIds().size / 2, introsMatched: intros.filter(i => introStatus(i) === 'matched').length + 21,
         openReports: reports.filter(r => r.status === 'open').length, verified: live.filter(u => u.verified).length,
         gender: group('gender'), status: group('status'), signups };
     }
@@ -128,7 +143,7 @@ const Demo = (() => {
       log('users.view', u.id);
       const name = id => (byId(id) || {}).name || '(탈퇴)';
       return { ...u, photoFiles: [], verifiedAt: u.verified ? u.joinedAt + 3.6e6 : null,
-        counts: { likesSent: (u.age * 3) % 40, likesGot: (u.age * 5) % 50, matches: u.age % 7, messages: (u.age * 11) % 90, blockedBy: u.reports },
+        counts: { intros: intros.filter(i => i.a === u.id || i.b === u.id).length, introsYes: intros.filter(i => (i.a === u.id && i.ansA === 'yes') || (i.b === u.id && i.ansB === 'yes')).length, matches: u.age % 7, messages: (u.age * 11) % 90, blockedBy: u.reports },
         reportsGot: reports.filter(r => r.target === u.id).map(r => ({ ...r, reporterName: name(r.reporter) })),
         reportsMade: reports.filter(r => r.reporter === u.id).map(r => ({ ...r, targetName: name(r.target) })),
         consents: [['age', 1], ['terms', 1], ['privacy', 1], ['sensitive', 1], ['marketing', u.marketing ? 1 : 0], ['ads', u.ads ? 1 : 0]]
@@ -149,6 +164,37 @@ const Demo = (() => {
       if (body.action === 'ban') { byId(r.target).banned = true; reports.forEach(x => { if (x.target === r.target && x.status === 'open') { x.status = 'banned'; x.handledAt = Date.now(); } }); }
       else { r.status = 'dismissed'; r.handledAt = Date.now(); }
       sync(); return { ok: true };
+    }
+    if (p === '/match/queue') {
+      log('match.queue');
+      const busy = busyIds(), live = users.filter(u => !u.banned);
+      const queue = live.filter(u => !u.introPause && !busy.has(u.id)).map(u => {
+        const mine = intros.filter(i => i.a === u.id || i.b === u.id);
+        return { ...introRow(u), waitingSince: Math.max(u.joinedAt, ...mine.map(i => i.at)), introN: mine.length };
+      }).sort((x, y) => x.waitingSince - y.waitingSince);
+      return { queue, gender: queue.reduce((o, u) => ((o[u.gender] = (o[u.gender] || 0) + 1), o), {}), open: busy.size / 2, paused: live.filter(u => u.introPause).length };
+    }
+    if ((m = /^\/match\/candidates\/(\w+)$/.exec(p))) {
+      const me = byId(m[1]); log('match.candidates', me.id);
+      const busy = busyIds();
+      const list = users.filter(u => u.id !== me.id && !u.banned && wants(me, u)
+          && !intros.some(i => (i.a === me.id && i.b === u.id) || (i.b === me.id && i.a === u.id))
+          && u.age >= me.prefs.ageMin && u.age <= me.prefs.ageMax && me.age >= u.prefs.ageMin && me.age <= u.prefs.ageMax)
+        .map(u => { const r = introMatch(me, u); return { ...introRow(u), score: r.score, good: r.good, warn: r.warn, busy: busy.has(u.id) || u.introPause, paused: u.introPause, note: suggestIntroNote(me, u) }; })
+        .sort((x, y) => x.busy - y.busy || y.score - x.score);
+      return { person: { ...introRow(me), busy: busy.has(me.id) }, candidates: list.slice(0, 30) };
+    }
+    if (p === '/intros' && method === 'POST') {
+      const busy = busyIds();
+      if (busy.has(body.a) || busy.has(body.b)) throw new Error('둘 중 한 명이 이미 답을 기다리는 소개가 있어요.');
+      if (!body.note || body.note.length < 5) throw new Error('매니저 한마디를 5자 이상 써 주세요.');
+      const t = Date.now();
+      intros.unshift({ id: 'i' + t, a: body.a, b: body.b, note: body.note, ansA: null, ansB: null, at: t, expiresAt: t + INTRO_DAYS * DAY, admin: 'owner' });
+      log('intros.create', `${body.a} ↔ ${body.b}`); return { ok: true };
+    }
+    if (p === '/intros') {
+      log('intros.list');
+      return intros.map(i => ({ ...i, aName: byId(i.a).name, bName: byId(i.b).name, status: introStatus(i) }));
     }
     if (p === '/logs') return logs.slice(0, 200);
     if (p === '/me') return me;
@@ -280,7 +326,7 @@ async function logout() {
 }
 
 /* ---------------- 화면 틀 ---------------- */
-const TABS = [['dash', '대시보드', I.home, 'view'], ['reports', '신고', I.flag, 'view'], ['users', '회원', I.users, 'view'], ['accounts', '운영자 계정', I.key, 'accounts'], ['logs', '운영 기록', I.list, 'logs']];
+const TABS = [['dash', '대시보드', I.home, 'view'], ['match', '소개', I.heart, 'view'], ['reports', '신고', I.flag, 'view'], ['users', '회원', I.users, 'view'], ['accounts', '운영자 계정', I.key, 'accounts'], ['logs', '운영 기록', I.list, 'logs']];
 function renderShell() {
   const tabs = TABS.filter(t => can(t[3]));
   if (!tabs.some(t => t[0] === ui.tab)) ui.tab = 'dash';
@@ -306,7 +352,7 @@ function renderShell() {
 function go(tab) {
   ui.tab = tab;
   $root.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
-  ({ dash: renderDash, reports: renderReports, users: renderUsers, accounts: renderAccounts, logs: renderLogs })[tab]();
+  ({ dash: renderDash, match: renderMatch, reports: renderReports, users: renderUsers, accounts: renderAccounts, logs: renderLogs })[tab]();
   document.getElementById('main').focus({ preventScroll: true });
   window.scrollTo(0, 0);
 }
@@ -356,7 +402,8 @@ async function renderDash() {
       ${tile('오늘 가입', fmtN(s.today), `최근 7일 ${fmtN(s.week)}명`)}
       ${tile('24시간 활동', fmtN(s.active), `지금 접속 ${fmtN(s.online)}명`)}
       ${tile('오늘 매칭', fmtN(s.matchesToday), `누적 ${fmtN(s.matches)}쌍`)}
-      ${tile('오늘 메시지', fmtN(s.messagesToday), `누적 좋아요 ${fmtN(s.likes)}개`)}
+      ${tile('오늘 보낸 소개', fmtN(s.introsToday), `답 기다림 ${fmtN(s.introsWaiting)}건 · 누적 ${fmtN(s.intros)}건`)}
+      ${tile('오늘 메시지', fmtN(s.messagesToday), `소개로 이어진 매칭 ${fmtN(s.introsMatched)}쌍`)}
       ${tile('처리 대기 신고', fmtN(s.openReports), s.openReports ? '빠르게 확인해 주세요' : '모두 처리했어요', s.openReports ? 'warn' : '')}
     </section>
     <div class="adm-grid">
@@ -443,6 +490,122 @@ async function renderReports() {
   });
 }
 
+/* ---------------- 소개 (매니저가 골라 소개해요) ---------------- */
+const INTRO_STATUS = { waiting: '답 기다림', matched: '매칭', declined: '이어지지 않음', expired: '기한 지남' };
+const INTRO_BADGE = { waiting: 'open', matched: 'ok', declined: '', expired: '' };
+const ansText = (a, r) => a === 'yes' ? '<b class="adm-yes">만나 볼게요</b>' : a === 'no' ? `넘김${r ? ` <span class="adm-muted">(${esc(r)})</span>` : ''}` : '<span class="adm-muted">아직</span>';
+const prefsText = p => p ? `${p.ageMin}~${p.ageMax}세 · ${p.maxDist >= 500 ? '거리 상관없음' : p.maxDist + 'km 이내'}` : '-';
+const detText = d => { d = d || {}; return [(d.personality || []).join('·'), d.mbti, d.drink, d.smoke].filter(Boolean).map(esc).join(' · '); };
+function waitText(t) { const d = Math.floor((Date.now() - t) / 864e5); return d <= 0 ? '오늘부터 기다려요' : `${d}일째 기다려요`; }
+async function renderMatch() {
+  const main = document.getElementById('main');
+  ui.matchView = ui.matchView || 'queue';
+  const top = head('소개', '소개를 기다리는 회원을 고르면 어울리는 후보와 이유를 보여 줘요. 고르는 건 매니저가 해요.', refreshBtn)
+    + `<div class="adm-seg" role="tablist">${[['queue', '소개 대기'], ['sent', '보낸 소개']].map(([k, l]) => `<button type="button" role="tab" data-mv="${k}" aria-selected="${ui.matchView === k}">${l}</button>`).join('')}</div>`;
+  main.innerHTML = top + loading();
+  const bind = () => { bindCommon(main, renderMatch); main.querySelectorAll('[data-mv]').forEach(b => { b.onclick = () => { ui.matchView = b.dataset.mv; renderMatch(); }; }); };
+  bind();
+  if (ui.matchView === 'sent') {
+    let list;
+    try { list = await call('GET', '/intros'); } catch (e) { main.innerHTML = top + failBox(e, 'match'); return bind(); }
+    main.innerHTML = top + (list.length ? `<div class="adm-list">${list.map(i => `<article class="adm-card adm-intro-row">
+        <div class="adm-report-top"><span class="adm-badge ${INTRO_BADGE[i.status]}">${INTRO_STATUS[i.status]}</span><span class="adm-muted">${fmtDate(i.at)}${i.admin ? ' · ' + esc(i.admin) : ''}</span></div>
+        <div class="adm-pair"><div><button class="linkish" type="button" data-user="${esc(i.a)}">${esc(i.aName)}</button><span>${ansText(i.ansA, i.reasonA)}</span></div>
+          <span class="adm-pair-x" aria-hidden="true">↔</span>
+          <div><button class="linkish" type="button" data-user="${esc(i.b)}">${esc(i.bName)}</button><span>${ansText(i.ansB, i.reasonB)}</span></div></div>
+        <blockquote class="adm-quote">${esc(i.note)}</blockquote>
+        ${i.status === 'waiting' ? `<p class="adm-muted adm-small">${fmtDate(i.expiresAt)}까지 답할 수 있어요.</p>` : ''}
+      </article>`).join('')}</div>` : `<div class="adm-empty"><p>아직 보낸 소개가 없어요.</p></div>`);
+    bind();
+    main.querySelectorAll('[data-user]').forEach(b => { b.onclick = () => openUser(b.dataset.user); });
+    return;
+  }
+  let q;
+  try { q = await call('GET', '/match/queue'); } catch (e) { main.innerHTML = top + failBox(e, 'match'); return bind(); }
+  setMatchCount(q.queue.length);
+  if (ui.pick && !q.queue.some(u => u.id === ui.pick)) ui.pick = null;
+  main.innerHTML = top + `
+    <section class="adm-tiles adm-tiles-3" aria-label="소개 현황">
+      <div class="adm-tile"><span class="adm-tile-l">소개 기다리는 회원</span><strong>${fmtN(q.queue.length)}</strong><span class="adm-tile-s">여성 ${fmtN(q.gender.F || 0)} · 남성 ${fmtN(q.gender.M || 0)}</span></div>
+      <div class="adm-tile"><span class="adm-tile-l">답을 기다리는 소개</span><strong>${fmtN(q.open)}</strong><span class="adm-tile-s">3일 안에 답이 없으면 끝나요</span></div>
+      <div class="adm-tile"><span class="adm-tile-l">쉬는 중</span><strong>${fmtN(q.paused)}</strong><span class="adm-tile-s">'소개 잠시 쉬기'를 켠 회원</span></div>
+    </section>
+    <div class="adm-match">
+      <div class="adm-match-q">
+        <h2 class="adm-h2">오래 기다린 순서</h2>
+        ${q.queue.length ? `<ul class="adm-users adm-queue">${q.queue.map(u => `<li><button type="button" data-pick="${esc(u.id)}" aria-pressed="${ui.pick === u.id}">
+          ${avatar(u)}
+          <span class="adm-u-main"><b>${esc(u.name)}</b> <span class="adm-muted">${u.age}세 · ${GENDER_LABEL[u.gender] || ''}</span>
+            <span class="adm-u-sub">${esc(u.region)} · ${esc(u.job)}</span></span>
+          <span class="adm-u-time adm-muted">${waitText(u.waitingSince)}<br>${u.introN ? `받은 소개 ${u.introN}번` : '첫 소개'}</span>
+        </button></li>`).join('')}</ul>` : '<div class="adm-empty"><p>소개를 기다리는 회원이 없어요.</p></div>'}
+      </div>
+      <div class="adm-match-c" id="cand">${ui.pick ? loading() : '<div class="adm-empty adm-pick-hint"><p>왼쪽에서 회원을 고르면<br>어울리는 후보를 보여 드려요.</p></div>'}</div>
+    </div>`;
+  bind();
+  main.querySelectorAll('[data-pick]').forEach(b => { b.onclick = () => {
+    ui.pick = b.dataset.pick;
+    main.querySelectorAll('[data-pick]').forEach(x => x.setAttribute('aria-pressed', x === b));
+    loadCandidates();
+    if (matchMedia('(max-width: 900px)').matches) document.getElementById('cand').scrollIntoView({ behavior: 'smooth' });
+  }; });
+  if (ui.pick) loadCandidates();
+}
+function setMatchCount(n) {
+  const el = $root.querySelector('[data-count="match"]');
+  if (el) { el.hidden = !n; el.textContent = n > 99 ? '99+' : n; }
+}
+async function loadCandidates() {
+  const box = document.getElementById('cand');
+  if (!box) return;
+  box.innerHTML = loading();
+  let r;
+  try { r = await call('GET', '/match/candidates/' + encodeURIComponent(ui.pick)); } catch (e) { box.innerHTML = failBox(e, 'cand'); box.querySelector('[data-retry]').onclick = loadCandidates; return; }
+  const me = r.person;
+  box.innerHTML = `<div class="adm-card adm-who-card">
+      <div class="adm-profile">${avatar(me, 56)}<div><h2>${esc(me.name)} <span class="adm-muted">${me.age}세 · ${GENDER_LABEL[me.gender] || ''}</span></h2>
+        <p class="adm-muted">${esc(me.region)} · ${esc(me.job)}</p></div>
+        <button class="linkish adm-who-more" type="button" data-user="${esc(me.id)}">자세히</button></div>
+      <dl><div class="adm-kv"><dt>원하는 상대</dt><dd>${GENDER_LABEL[me.interestedIn] || '-'} · ${prefsText(me.prefs)}</dd></div>
+        <div class="adm-kv"><dt>관심사</dt><dd>${esc((me.interests || []).join(', '))}</dd></div>
+        ${detText(me.details) ? `<div class="adm-kv"><dt>성격·생활</dt><dd>${detText(me.details)}</dd></div>` : ''}
+        <div class="adm-kv"><dt>자기소개</dt><dd>${esc(me.bio)}</dd></div></dl></div>
+    <h2 class="adm-h2">후보 ${r.candidates.length}명 <span class="adm-muted adm-small">서로 원하는 성별·나이가 맞고, 차단·이전 소개가 없는 분</span></h2>
+    ${r.candidates.length ? `<div class="adm-cands">${r.candidates.map(c => `<article class="adm-card adm-cand ${c.busy ? 'is-busy' : ''}">
+      <div class="adm-cand-top">${avatar(c, 44)}<div class="adm-cand-name"><button class="linkish" type="button" data-user="${esc(c.id)}"><b>${esc(c.name)}</b></button> <span class="adm-muted">${c.age}세</span>
+        <div class="adm-muted adm-small">${esc(c.region)} · ${esc(c.job)}</div></div>
+        <span class="adm-score" title="참고용 점수">${c.score}</span></div>
+      <div class="adm-reasons">${c.good.map(g => `<span class="adm-chip ok">${esc(g)}</span>`).join('')}${c.warn.map(w => `<span class="adm-chip warn">${esc(w)}</span>`).join('')}</div>
+      ${c.busy ? `<p class="adm-muted adm-small">${c.paused ? '소개를 쉬는 중이에요.' : '다른 소개에 답을 기다리는 중이에요.'}</p>`
+        : can('act') ? `<button class="btn btn-primary btn-block" type="button" data-intro="${esc(c.id)}">소개하기</button>` : ''}
+    </article>`).join('')}</div>` : '<div class="adm-empty"><p>지금은 조건에 맞는 후보가 없어요.<br>회원이 늘어나면 다시 확인해 주세요.</p></div>'}`;
+  box.querySelectorAll('[data-user]').forEach(b => { b.onclick = () => openUser(b.dataset.user); });
+  box.querySelectorAll('[data-intro]').forEach(b => { b.onclick = () => openIntroForm(me, r.candidates.find(c => c.id === b.dataset.intro)); });
+}
+function openIntroForm(a, b) {
+  const sh = sheet(`${esc(a.name)} ↔ ${esc(b.name)} 소개하기`, `
+    <p class="adm-muted" style="margin-top:-4px">두 사람 모두에게 상대 프로필과 아래 한마디가 함께 가요. 3일 안에 둘 다 '만나 볼게요'를 누르면 대화가 열려요.</p>
+    <form id="in-f">
+      <label class="adm-label" for="in-note">매니저 한마디 <span class="adm-muted" id="in-n"></span></label>
+      <textarea class="input" id="in-note" rows="4" maxlength="200" required>${esc(b.note)}</textarea>
+      <p class="adm-muted adm-small">왜 두 분을 소개하는지 짧게 써 주세요. 몸무게처럼 상대가 공개하지 않은 정보는 쓰지 마세요.</p>
+      <div class="adm-modal-actions"><button class="btn btn-ghost" type="button" id="in-cancel">취소</button><button class="btn btn-primary" type="submit">소개 보내기</button></div>
+    </form>`);
+  const ta = sh.el.querySelector('#in-note'), n = sh.el.querySelector('#in-n');
+  const cnt = () => { n.textContent = `${ta.value.length}/200`; };
+  ta.oninput = cnt; cnt(); ta.focus();
+  sh.el.querySelector('#in-cancel').onclick = sh.close;
+  sh.el.querySelector('#in-f').onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector('[type=submit]'); btn.disabled = true;
+    try {
+      await call('POST', '/intros', { a: a.id, b: b.id, note: ta.value.trim() });
+      sh.close(); toast(`${a.name} 님과 ${b.name} 님에게 소개를 보냈어요.`);
+      ui.pick = null; renderMatch();
+    } catch (err) { toast(err.message); btn.disabled = false; }
+  };
+}
+
 /* ---------------- 회원 ---------------- */
 async function renderUsers() {
   const main = document.getElementById('main');
@@ -509,12 +672,12 @@ async function openUser(id) {
     </div>
     <div class="adm-photos" id="ph">${u.photoFiles && u.photoFiles.length ? u.photoFiles.map(() => `<div class="adm-ph">${can('photos') ? '' : '권한 없음'}</div>`).join('') : '<p class="adm-muted adm-small">올린 사진이 없어요.</p>'}</div>
     <section class="adm-sec"><h3>활동</h3><div class="adm-mini">
-      <div><b>${fmtN(u.counts.likesSent)}</b><span>보낸 좋아요</span></div><div><b>${fmtN(u.counts.likesGot)}</b><span>받은 좋아요</span></div>
+      <div><b>${fmtN(u.counts.intros)}</b><span>받은 소개</span></div><div><b>${fmtN(u.counts.introsYes)}</b><span>만나 볼게요</span></div>
       <div><b>${fmtN(u.counts.matches)}</b><span>매칭</span></div><div><b>${fmtN(u.counts.messages)}</b><span>보낸 메시지</span></div>
       <div><b>${fmtN(u.counts.blockedBy)}</b><span>차단당함</span></div></div></section>
     <section class="adm-sec"><h3>프로필</h3><dl>
       ${row('회원 번호', `<code>${esc(u.id)}</code>`)}${row('지역', esc(u.region))}${row('키', u.height ? u.height + 'cm' : '-')}
-      ${row('만나고 싶은 상대', GENDER_LABEL[u.interestedIn] || '-')}
+      ${row('만나고 싶은 상대', `${GENDER_LABEL[u.interestedIn] || '-'} · ${prefsText(u.prefs)}${u.introPause ? ' <span class="adm-badge">소개 쉬는 중</span>' : ''}`)}
       ${(() => { const d = u.details || {}; return row('성격', esc((d.personality || []).join(', ')) || '-') + row('MBTI · 체형', esc([d.mbti, d.body].filter(Boolean).join(' · ')) || '-')
         + row('몸무게', d.weight ? `${d.weight}kg${d.weightPublic ? '' : ' <span class="adm-muted">(비공개)</span>'}` : '-') + row('음주 · 흡연', esc([d.drink, d.smoke].filter(Boolean).join(' · ')) || '-'); })()}${row('관심사', esc((u.interests || []).join(', ')))}
       ${row('자기소개', esc(u.bio) || '-')}${row('요즘 빠져 있는 것', esc(u.prompt) || '-')}

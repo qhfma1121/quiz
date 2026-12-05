@@ -14,14 +14,15 @@ const $app = document.getElementById('app');
 function defaultState() {
   return {
     user: null,
-    swiped: {},          // id -> 'like' | 'pass'
+    intros: [],          // 매니저가 보낸 소개 [{ id, person, note, at, expiresAt, mine: null|'yes'|'no' }]
+    introNotice: null,   // 'notMatched': 지난 소개가 이어지지 않았어요
+    introTotal: 0,
+    introSeen: [],       // 체험판: 이미 소개받은 예시 프로필
     matches: {},         // id -> { at, unread }
     messages: {},        // id -> [{ from: 'me'|'them', text, at }]
     blocked: [],
     reports: [],
-    filters: { ageMin: 19, ageMax: 45, maxDist: 100, status: 'all', verifiedOnly: false },
     settings: { notify: true, theme: 'system' },
-    lastPass: null,
     tipClosed: false,
     draft: null,         // 가입 중 입력값
   };
@@ -31,7 +32,10 @@ function load() {
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw) return null;
     const s = Object.assign(defaultState(), JSON.parse(raw));
-    s.filters = Object.assign(defaultState().filters, s.filters);
+    // 예전 체험판(스와이프 방식)의 필터를 '원하는 상대'로 옮겨요
+    if (s.user && !s.user.prefs) { const f = s.filters || {}; s.user.prefs = { ageMin: f.ageMin || 19, ageMax: f.ageMax || 45, maxDist: f.maxDist || 100 }; }
+    delete s.filters; delete s.swiped; delete s.lastPass;
+    if (!Array.isArray(s.introSeen)) s.introSeen = [];
     // 신분 기능이 생기기 전에 가입한 사람
     if (s.user && !s.user.status) Object.assign(s.user, { status: 'worker', field: '기타', verified: null, avoidKnown: true });
     if (s.draft && !('status' in s.draft)) Object.assign(s.draft, { status: '', field: '', verified: null, avoidKnown: null });
@@ -40,15 +44,12 @@ function load() {
 }
 let state = defaultState();
 let SERVER = null;              // 서버 설정 (/api/config). null 이면 체험판
-let POOL = [];                  // 서버가 준 추천 후보
-let HIDDEN_ORG = 0;             // 내 설정 때문에 숨겨진 같은 학교·회사 사람 수 (서버 계산)
 const DEMO_PROFILES = PROFILES.slice();
 function loadPrefs() {
   const s = defaultState();
   try {
     const p = JSON.parse(localStorage.getItem(SERVER_KEY) || '{}');
-    for (const k of ['settings', 'filters', 'tipClosed', 'draft', 'lastPass']) if (k in p) s[k] = p[k];
-    s.filters = Object.assign(defaultState().filters, s.filters);
+    for (const k of ['settings', 'tipClosed', 'draft']) if (k in p) s[k] = p[k];
   } catch {}
   return s;
 }
@@ -56,8 +57,8 @@ let storageWarned = false;
 function save() {
   try {
     if (SERVER) {
-      const { settings, filters, tipClosed, draft, lastPass } = state;
-      localStorage.setItem(SERVER_KEY, JSON.stringify({ settings, filters, tipClosed, draft, lastPass }));
+      const { settings, tipClosed, draft } = state;
+      localStorage.setItem(SERVER_KEY, JSON.stringify({ settings, tipClosed, draft }));
     } else localStorage.setItem(STORE_KEY, JSON.stringify(state));
   } catch {
     if (!storageWarned) { storageWarned = true; toast('저장 공간이 부족해요. 사진 수를 줄여 주세요.'); }
@@ -206,18 +207,17 @@ function upsertPeople(list) {
 function applyServer(d) {
   if (!d) return;
   if (d.user) state.user = d.user;
-  if (d.swipes) state.swiped = d.swipes;
   if (d.matches) state.matches = d.matches;
   if (d.messages) state.messages = d.messages;
   if (d.blocked) state.blocked = d.blocked;
   if (d.people) upsertPeople(d.people);
-  if (d.pool) { POOL = d.pool; upsertPeople(d.pool); }
-  if ('hiddenByMe' in d) HIDDEN_ORG = d.hiddenByMe;
+  if (d.intros) { upsertPeople(d.intros.map(i => i.person)); state.intros = d.intros.map(i => ({ ...i, person: i.person.id })); }
+  if ('introNotice' in d) state.introNotice = d.introNotice;
+  if ('introTotal' in d) state.introTotal = d.introTotal;
 }
 function resetLocal() {
-  const keep = { settings: state.settings, filters: state.filters };
+  const keep = { settings: state.settings };
   state = Object.assign(defaultState(), keep);
-  POOL = []; HIDDEN_ORG = 0;
   if (SERVER) PROFILES.length = 0;
 }
 function signedOut(msg) {
@@ -250,10 +250,11 @@ function onServerEvent(ev) {
     upsertPeople([ev.person]);
     state.matches[ev.person.id] = { at: ev.at, unread: 0 };
     liveRefresh();
-    toast(`새 매칭! ${ev.person.name}님과 서로 좋아요를 눌렀어요.`, { label: '대화하기', run: () => go('chat/' + ev.person.id) });
+    toast(`새 매칭! ${ev.person.name}님도 만나 보고 싶대요.`, { label: '대화하기', run: () => go('chat/' + ev.person.id) });
+  } else if (ev.type === 'intro') {
+    refreshAll().then(() => { if (onIntro()) renderIntro(); });
   } else if (ev.type === 'gone') {
     delete state.matches[ev.id]; delete state.messages[ev.id];
-    POOL = POOL.filter(p => p.id !== ev.id);
     if (chatRedraw && chatRedraw.id === ev.id) { go('matches'); toast('더 이상 이 대화를 이어갈 수 없어요.'); }
     else liveRefresh();
   }
@@ -262,6 +263,7 @@ function onServerEvent(ev) {
 function liveRefresh() {
   const page = location.hash.replace(/^#\/?/, '').split('/')[0];
   if (page === 'matches' && !document.querySelector('.overlay')) return renderMatches();
+  if (page === 'intro' && !document.querySelector('.overlay')) return renderIntro();
   const t = document.querySelector('.tabbar');
   if (t) { const cur = t.querySelector('[aria-current]'); t.outerHTML = tabbar(cur ? cur.getAttribute('href').slice(2) : ''); }
 }
@@ -299,7 +301,7 @@ async function identityResult(r) {
   if (r.login) {
     applyServer(await api('GET', '/api/me')); startEvents();
     state.draft = null; obStep = 0; save();
-    go('discover'); setTimeout(() => toast('이미 가입한 계정이 있어서 로그인했어요.'), 300);
+    go('intro'); setTimeout(() => toast('이미 가입한 계정이 있어서 로그인했어요.'), 300);
     return;
   }
   const d = draft();
@@ -418,7 +420,7 @@ function applyTheme() {
 }
 
 /* ---------------- 라우터 ---------------- */
-const APP_PAGES = ['discover', 'matches', 'chat', 'profile', 'edit', 'settings'];
+const APP_PAGES = ['intro', 'matches', 'chat', 'profile', 'edit', 'settings'];
 function go(path) { location.hash = '#/' + path; }
 // 화면 이동 직후에 띄운 알림(예: '저장했어요')은 지우지 않아요
 function clearToast(force = true) { if (!force && Date.now() - toastAt < 500) return; const w = document.querySelector('.toast-wrap'); if (w) w.innerHTML = ''; clearTimeout(toastTimer); }
@@ -428,11 +430,12 @@ function route() {
   clearTimeout(replyTimer);
   chatRedraw = null;
   const parts = location.hash.replace(/^#\/?/, '').split('/');
+  if (parts[0] === 'discover') { go('intro'); return; } // 예전 주소
   const page = parts[0] || '';
   const arg = decodeURIComponent(parts[1] || '');
   document.onkeydown = null;
   if (APP_PAGES.includes(page) && !state.user) { go('signup'); return; }
-  if ((page === 'signup' || page === 'login') && state.user) { go('discover'); return; }
+  if ((page === 'signup' || page === 'login') && state.user) { go('intro'); return; }
   if (page === 'login' && !SERVER) { go('signup'); return; }
   document.body.classList.toggle('in-app', APP_PAGES.includes(page) || page === 'signup' || page === 'login');
   window.scrollTo(0, 0);
@@ -443,7 +446,7 @@ function route() {
     case 'legal': return LEGAL_DOCS[arg] ? renderDoc(arg) : renderNotFound();
     case 'signup': return renderSignup();
     case 'login': return renderLogin();
-    case 'discover': return renderDiscover();
+    case 'intro': return renderIntro();
     case 'matches': return renderMatches();
     case 'chat': return renderChat(arg);
     case 'profile': return renderProfile();
@@ -472,10 +475,11 @@ function newMatchCount() {
 }
 function tabbar(active) {
   const badgeN = unreadTotal() + newMatchCount();
+  const introN = (state.intros || []).filter(i => !i.mine && byId(i.person) && !isBlocked(i.person)).length;
   const tab = (key, icon, label, extra = '') =>
     `<a href="#/${key}" ${active === key ? 'aria-current="page"' : ''}><span class="ti" aria-hidden="true">${icon}</span>${label}${extra}</a>`;
   return `<nav class="tabbar" aria-label="주요 메뉴">
-    ${tab('discover', svg(P.heart, 24), '둘러보기')}
+    ${tab('intro', svg(P.heart, 24), '소개', introN ? `<span class="badge" aria-label="새 소개 ${introN}개">${introN}</span>` : '')}
     ${tab('matches', svg(P.chat, 24), '매칭·대화', badgeN ? `<span class="badge" aria-label="새 소식 ${badgeN}개">${badgeN > 99 ? '99+' : badgeN}</span>` : '')}
     ${tab('profile', svg(P.user, 24), '내 프로필')}
   </nav>`;
@@ -502,15 +506,15 @@ function renderLanding() {
   $app.innerHTML = `<div class="landing">
     <nav class="l-nav" aria-label="사이트 메뉴">
       <a class="logo" href="#/">${LOGO}</a>
-      <span style="display:flex;gap:8px">${SERVER && !started ? '<a class="btn btn-ghost" href="#/login">로그인</a>' : ''}<a class="btn btn-primary" href="#/${started ? 'discover' : 'signup'}">${started ? '앱 열기' : '시작하기'}</a></span>
+      <span style="display:flex;gap:8px">${SERVER && !started ? '<a class="btn btn-ghost" href="#/login">로그인</a>' : ''}<a class="btn btn-primary" href="#/${started ? 'intro' : 'signup'}">${started ? '앱 열기' : '시작하기'}</a></span>
     </nav>
     <main>
       <section class="hero">
         <div>
           <h1>천천히, 진심으로.<br><em>통하는 사람</em>을 만나요</h1>
-          <p>관심사가 겹치는 사람을 먼저 소개해 드려요. 서로 좋아요를 눌러야만 대화가 열려서, 원하지 않는 메시지에 시달리지 않아요.</p>
+          <p>사진만 보고 넘기는 앱이 아니에요. 첫눈 매니저가 프로필을 하나하나 보고 잘 맞을 것 같은 분을 골라 소개해 드려요. 둘 다 '만나 볼게요'를 눌러야 대화가 열려요.</p>
           <div class="hero-cta">
-            <a class="btn btn-primary" href="#/${started ? 'discover' : 'signup'}">${started ? '이어서 둘러보기' : '무료로 시작하기'}</a>
+            <a class="btn btn-primary" href="#/${started ? 'intro' : 'signup'}">${started ? '소개 보러 가기' : '무료로 시작하기'}</a>
             <a class="btn btn-ghost" href="#how">어떻게 만나나요?</a>
           </div>
           <p class="hero-note"><span class="age19" aria-label="19세 이용불가">19</span>만 19세 이상 · 본인인증 · 학교·회사 인증</p>
@@ -520,7 +524,7 @@ function renderLanding() {
             <div class="face">${initial(p1)}</div>
             <div class="cap"><span class="pill ok" style="font-size:11px">${svg(P.check, 11, 'stroke-width="3"')}직장인 인증</span><br><strong style="font-size:20px">${p1.name} ${p1.age}</strong><br><small>${p1.region} · 공통 관심사 2개</small></div>
           </div>
-          <div class="mini-actions"><span>${svg(P.x, 22, 'stroke-width="2.5"')}</span><span style="color:var(--primary)">${svg(P.heart, 22, 'fill="currentColor" stroke="none"')}</span></div>
+          <div class="mini-note"><b>매니저 한마디</b>두 분 모두 전시회와 사진을 좋아해요. 편하게 이야기 나눠 보세요.</div>
         </div>
       </section>
 
@@ -528,16 +532,16 @@ function renderLanding() {
         <h2>이렇게 만나요</h2>
         <div class="grid-3">
           <div class="feature"><span class="step-no">1</span><h3>나를 소개해요</h3><p>관심사와 짧은 소개만 쓰면 돼요. 사진은 나중에 올려도 괜찮아요.</p></div>
-          <div class="feature"><span class="step-no">2</span><h3>마음에 들면 좋아요</h3><p>오른쪽으로 넘기면 좋아요, 왼쪽은 패스. 실수로 넘겨도 되돌릴 수 있어요.</p></div>
-          <div class="feature"><span class="step-no">3</span><h3>서로 좋아요면 대화</h3><p>공통 관심사로 첫 마디를 추천해 드려서 어색하지 않아요.</p></div>
+          <div class="feature"><span class="step-no">2</span><h3>매니저가 골라 소개해요</h3><p>서로 원하는 나이·거리, 관심사와 생활 습관을 보고 일주일에 1~2번, 한 분씩 소개해 드려요. 왜 소개하는지 한마디도 함께 보내요.</p></div>
+          <div class="feature"><span class="step-no">3</span><h3>둘 다 좋으면 대화</h3><p>둘 다 '만나 볼게요'를 누르면 대화가 열려요. 공통 관심사로 첫 마디를 추천해 드려서 어색하지 않아요.</p></div>
         </div>
       </section>
 
       <section class="section">
         <h2>대학생도, 직장인도 믿고 만나요</h2>
         <div class="grid-3">
-          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.badge, 22)}</div><h3>학교·회사 메일 인증</h3><p>학교·회사 메일로 인증하면 인증 배지가 붙어요. '인증된 사람만 보기'로 골라 볼 수도 있어요.</p></div>
-          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.eyeoff, 22)}</div><h3>같은 회사·학교는 내가 정해요</h3><p>같은 회사·학교 사람을 만나도 괜찮은지 직접 골라요. 둘 중 한 명이라도 원하지 않으면 서로 보이지 않아요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.badge, 22)}</div><h3>학교·회사 메일 인증</h3><p>학교·회사 메일로 인증하면 인증 배지가 붙어요. 매니저가 소개할 때도 참고해서, 더 믿고 만날 수 있어요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.eyeoff, 22)}</div><h3>같은 회사·학교는 내가 정해요</h3><p>같은 회사·학교 사람을 만나도 괜찮은지 직접 골라요. 둘 중 한 명이라도 원하지 않으면 서로 소개하지 않아요.</p></div>
           <div class="feature"><div class="ic" aria-hidden="true">${svg(P.lock, 22)}</div><h3>소속은 비공개</h3><p>회사·학교 이름은 공개하지 않아요. 대학생·직장인 여부와 직종(전공 계열)만 보여요.</p></div>
         </div>
       </section>
@@ -545,7 +549,7 @@ function renderLanding() {
       <section class="section">
         <h2>안심하고 만나요</h2>
         <div class="grid-3">
-          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.shield, 22)}</div><h3>신고·차단은 바로</h3><p>프로필과 대화창 어디서든 두 번만 누르면 신고하거나 차단할 수 있어요. 차단하면 서로 보이지 않아요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.shield, 22)}</div><h3>신고·차단은 바로</h3><p>프로필과 대화창 어디서든 두 번만 누르면 신고하거나 차단할 수 있어요. 차단하면 다시는 서로 소개되지 않아요.</p></div>
           <div class="feature"><div class="ic" aria-hidden="true">${svg(P.alert, 22)}</div><h3>사기 예방 알림</h3><p>전화번호·계좌·송금 이야기가 담긴 메시지는 보내기 전에 한 번 더 알려 드려요.</p></div>
           <div class="feature"><div class="ic" aria-hidden="true">${svg(P.pin, 22)}</div><h3>대략적인 거리만</h3><p>정확한 위치는 저장하지 않아요. 시·구 단위와 대략적인 거리만 보여 줘요.</p></div>
         </div>
@@ -554,12 +558,13 @@ function renderLanding() {
       <section class="section">
         <h2>자주 묻는 질문</h2>
         <div class="faq">
-          <details><summary>무료인가요?</summary><p>둘러보기, 매칭, 대화 등 기본 기능은 모두 무료예요. 신고·차단 같은 안전 기능은 앞으로도 절대 유료로 만들지 않아요.</p></details>
-          <details><summary>상대가 나를 좋아요 했는지 알 수 있나요?</summary><p>서로 좋아요를 눌렀을 때만 알 수 있어요. 한쪽만 좋아요를 누른 경우에는 상대에게 알려지지 않아요.</p></details>
-          <details><summary>실수로 패스했어요.</summary><p>둘러보기 화면의 '되돌리기' 버튼으로 바로 직전에 패스한 사람을 다시 볼 수 있어요.</p></details>
+          <details><summary>누가 소개해 주나요?</summary><p>첫눈 매니저가 직접 프로필을 보고 골라요. 서로 원하는 나이·거리, 관심사, 성격과 생활 습관을 참고하고, 같은 학교·회사를 피하고 싶다고 한 분은 소개하지 않아요.</p></details>
+          <details><summary>무료인가요?</summary><p>소개, 매칭, 대화 등 기본 기능은 모두 무료예요. 신고·차단 같은 안전 기능은 앞으로도 절대 유료로 만들지 않아요.</p></details>
+          <details><summary>소개는 얼마나 자주 받나요?</summary><p>보통 일주일에 1~2번, 한 분씩 소개해 드려요. 소개를 받으면 3일 안에 답해 주세요. 쉬고 싶을 때는 설정에서 '소개 잠시 쉬기'를 켜면 돼요.</p></details>
+          <details><summary>넘기면 상대가 알게 되나요?</summary><p>넘긴 이유는 상대에게 알려지지 않아요. 상대에게는 '이번 소개는 이어지지 않았어요'라고만 보여요. 상대의 답도 내가 먼저 답하기 전에는 알 수 없어요.</p></details>
           <details><summary>불쾌한 메시지를 받았어요.</summary><p>대화창 오른쪽 위 메뉴(⋯)에서 신고하면 그 사람은 자동으로 차단돼요. 운영팀이 내용을 확인해 조치해요.</p></details>
           <details><summary>회사나 학교 이름이 공개되나요?</summary><p>아니요. 인증할 때만 메일을 확인하고, 다른 사람에게는 '대학생 인증', '직장인 인증' 배지와 직종(전공 계열)만 보여요. 메일 주소도 인증 후에 지워요.</p></details>
-          <details><summary>인증을 꼭 해야 하나요?</summary><p>아니요, 선택이에요. 다만 인증하면 '인증된 사람만 보기'를 켠 분에게도 보이고, 같은 회사·학교 사람을 만날지 피할지 고를 수 있어요. 프리랜서·자영업·취업 준비 중인 분은 정식 버전에서 다른 방법으로 인증할 수 있어요.</p></details>
+          <details><summary>인증을 꼭 해야 하나요?</summary><p>아니요, 선택이에요. 다만 인증하면 인증 배지가 붙고, 같은 회사·학교 사람을 만날지 피할지 고를 수 있어요. 프리랜서·자영업·취업 준비 중인 분은 정식 버전에서 다른 방법으로 인증할 수 있어요.</p></details>
           <details><summary>내 정보는 어디에 저장되나요?</summary><p>${SERVER ? '프로필과 대화는 암호화된 연결로 첫눈 서버에 저장돼요. 휴대폰 번호와 이름은 저장하지 않고, 탈퇴하면 바로 지워져요. 자세한 내용은 개인정보 처리방침을 확인해 주세요.' : '지금 체험판은 입력한 모든 정보가 이 기기의 브라우저에만 저장되고 어디에도 전송되지 않아요. 설정에서 언제든 모두 지울 수 있어요.'}</p></details>
           <details><summary>왜 휴대폰 본인인증을 하나요?</summary><p>만 19세 이상인지 확인하고, 한 사람이 여러 계정을 만들거나 이용이 제한된 사람이 다시 가입하는 것을 막기 위해서예요. 이름과 휴대폰 번호는 저장하지 않고 생년월일과 성별만 받아요.</p></details>
         </div>
@@ -568,7 +573,7 @@ function renderLanding() {
       <section class="cta-band">
         <h2>오늘, 설레는 한 사람</h2>
         <p style="color:var(--muted)">가입은 1분이면 끝나요.</p>
-        <a class="btn btn-primary" href="#/${started ? 'discover' : 'signup'}">${started ? '앱 열기' : '시작하기'}</a>
+        <a class="btn btn-primary" href="#/${started ? 'intro' : 'signup'}">${started ? '앱 열기' : '시작하기'}</a>
       </section>
     </main>
     <footer class="footer">
@@ -951,8 +956,8 @@ async function finishSignup() {
   state.draft = null;
   obStep = 0;
   save();
-  go('discover');
-  setTimeout(() => toast(`${state.user.name}님, 환영해요!${ads ? ` ${today()} 광고성 정보 수신에 동의했어요.` : ' 마음에 드는 분께 좋아요를 눌러 보세요.'}`), 300);
+  go('intro');
+  setTimeout(() => toast(`${state.user.name}님, 환영해요!${ads ? ` ${today()} 광고성 정보 수신에 동의했어요.` : ' 첫 소개를 준비하고 있어요.'}`), 300);
 }
 
 /* ================= 학교·회사 메일 인증 ================= */
@@ -1052,7 +1057,7 @@ function sameOrgQ(d, kind) {
 // 프로필에서 나중에 인증했을 때 묻기
 function askSameOrg(u) {
   const kind = orgKind(u);
-  return confirmDialog({ title: `같은 ${kind} 사람을 만나도 괜찮으세요?`, body: `괜찮다고 하면 같은 ${kind} 사람 중 서로 괜찮다고 한 사람만 추천돼요. ${kind} 이름은 공개되지 않고, 나중에 필터에서 바꿀 수 있어요.`, ok: '괜찮아요', cancel: '피하고 싶어요' });
+  return confirmDialog({ title: `같은 ${kind} 사람을 만나도 괜찮으세요?`, body: `괜찮다고 하면 같은 ${kind} 사람 중 서로 괜찮다고 한 경우에만 소개해요. ${kind} 이름은 공개되지 않고, 나중에 필터에서 바꿀 수 있어요.`, ok: '괜찮아요', cancel: '피하고 싶어요' });
 }
 function sameOrgRow(id, u) {
   const kind = u.verified ? orgKind(u) : '학교·회사';
@@ -1061,172 +1066,145 @@ function sameOrgRow(id, u) {
     <span class="switch"><input type="checkbox" role="switch" id="${id}" ${u.verified && !u.avoidKnown ? 'checked' : ''} ${u.verified ? '' : 'disabled'}><span></span></span></div>`;
 }
 
-/* ================= 둘러보기 ================= */
-function candidates({ ignoreOrg = false } = {}) {
-  const u = state.user, f = state.filters;
-  return (SERVER ? POOL : PROFILES).filter(p =>
-    !state.swiped[p.id] && !isBlocked(p.id) && !state.matches[p.id] &&
-    (u.interestedIn === 'A' || p.gender === u.interestedIn) &&
-    p.age >= f.ageMin && p.age <= f.ageMax && (p.dist == null || f.maxDist >= 500 || p.dist <= f.maxDist) &&
-    (f.status === 'all' || p.status === f.status) && (!f.verifiedOnly || p.verified) &&
-    (ignoreOrg || !isSameOrg(p))
-  ).sort((a, b) => sharedInterests(b).length - sharedInterests(a).length || a.dist - b.dist);
+/* ================= 소개 (첫눈 매니저가 골라 소개해요) ================= */
+const DEFAULT_PREFS = { ageMin: 19, ageMax: 45, maxDist: 100 };
+const prefsOf = u => Object.assign({}, DEFAULT_PREFS, (u && u.prefs) || {});
+function prefsSummary(u) { const p = prefsOf(u); return `${p.ageMin}~${p.ageMax}세 · ${p.maxDist >= 500 ? '거리 상관없음' : p.maxDist + 'km 이내'}`; }
+const dayText = t => new Date(t).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
+const currentIntro = () => (state.intros || []).find(i => byId(i.person) && !isBlocked(i.person) && !state.matches[i.person]);
+const onIntro = () => location.hash === '#/intro' && !document.querySelector('.overlay');
+
+// 체험판: 매니저 대신 예시 프로필 중에서 잘 맞는 분을 골라 소개해요
+function demoSendIntro() {
+  const u = state.user, pf = prefsOf(u), me = meAsProfile(), seen = new Set(state.introSeen);
+  const list = PROFILES.filter(p => !seen.has(p.id) && !isBlocked(p.id) && !state.matches[p.id]
+      && (u.interestedIn === 'A' || p.gender === u.interestedIn) && p.age >= pf.ageMin && p.age <= pf.ageMax)
+    .map(p => ({ p, s: introMatch(me, p).score + (p.likesYou ? 30 : 0) })).sort((a, b) => b.s - a.s);
+  if (!list.length) return false;
+  const p = list[0].p, t = Date.now();
+  state.introSeen.push(p.id);
+  state.intros = [{ id: 'd' + t, person: p.id, note: suggestIntroNote(me, p), at: t, expiresAt: t + INTRO_DAYS * 864e5, mine: null }];
+  state.introNotice = null; state.introTotal = (state.introTotal || 0) + 1;
+  save();
+  return true;
 }
-// 같은 회사·학교 사람: 둘 다 '괜찮아요'라고 했을 때만 서로 보여요
-function sameOrg(p) {
-  const u = state.user;
-  return !!(u.verified && p.orgDomain && p.orgDomain === u.verified.domain);
-}
-function isSameOrg(p) { return sameOrg(p) && (state.user.avoidKnown || !p.sameOrgOk); }
-// 내 설정 때문에 숨겨진 사람 (내가 바꾸면 보이게 되는 사람)
-function hiddenByMe(p) { return sameOrg(p) && state.user.avoidKnown && p.sameOrgOk; }
-function filterSummary() {
-  const f = state.filters, parts = [];
-  if (f.status !== 'all') parts.push(STATUS[f.status].l + '만');
-  if (f.verifiedOnly) parts.push('인증만');
-  return parts.join(' · ');
-}
-function cardHTML(p, behind) {
-  const shared = sharedInterests(p);
-  const tags = [...shared, ...p.interests.filter(i => !shared.includes(i))];
-  return `<article class="card ${behind ? 'behind' : ''}" data-id="${p.id}" ${behind ? 'aria-hidden="true"' : `aria-label="${esc(p.name)}, ${p.age}세, ${esc(p.region)}"`}>
-    <div class="card-photo" style="${avatarStyle(p)}">${p.photos && p.photos[0] ? `<img src="${esc(p.photos[0])}" alt="">` : `<span class="avatar-face" aria-hidden="true">${initial(p)}</span>`}</div>
-    <div class="stamp like" aria-hidden="true">좋아요</div><div class="stamp nope" aria-hidden="true">패스</div>
-    ${behind ? '' : `<button class="card-more" type="button" data-detail aria-label="${esc(p.name)}님 프로필 자세히 보기">${svg(P.info, 22)}</button>`}
-    <div class="card-info">
-      ${badges(p)}
-      <h2>${esc(p.name)} <small>${p.age}</small></h2>
-      <div class="card-meta">${[p.job, p.region, distText(p.dist)].filter(Boolean).map(esc).join(' · ')}</div>
-      ${shared.length ? `<div class="card-shared">공통 관심사 ${shared.length}개</div>` : ''}
-      <div class="card-tags">${tags.map(t => `<span class="tag ${shared.includes(t) ? 'shared' : ''}">${esc(t)}</span>`).join('')}</div>
-    </div>
-  </article>`;
-}
-function renderDiscover() {
-  setTitle('둘러보기');
-  const list = candidates();
-  const fs = filterSummary();
-  const right = `${fs ? `<button class="filter-pill" type="button" id="fpill" aria-label="필터: ${fs}. 눌러서 바꾸기">${esc(fs)}</button>` : ''}<button class="icon-btn" type="button" id="filter-btn" aria-label="필터 설정">${ICON.sliders}</button>`;
-  if (!list.length) {
-    const passed = Object.values(state.swiped).filter(v => v === 'pass').length;
-    const hiddenOrg = SERVER ? HIDDEN_ORG : candidates({ ignoreOrg: true }).filter(hiddenByMe).length;
-    shell({ right, active: 'discover', body: `<div class="empty">${emptyIcon('moon')}
-      <h2>지금은 소개해 드릴 분이 없어요</h2><p>${fs ? `지금 <strong>${esc(fs)}</strong> 보고 있어요. ` : ''}조건을 넓히거나, 넘겼던 분들을 다시 볼 수 있어요.</p>
-      ${hiddenOrg ? `<p class="sub">같은 ${orgKind(state.user)}라서 숨긴 분이 ${hiddenOrg}명 있어요. <button type="button" class="linkish" id="org-widen">필터에서 바꾸기</button></p>` : ''}
-      <div class="stack">
-        <button class="btn btn-primary" type="button" id="widen">필터 넓히기</button>
-        ${passed ? `<button class="btn btn-ghost" type="button" id="replay">넘긴 ${passed}명 다시 보기</button>` : ''}
-        <a class="btn btn-ghost" href="#/matches">매칭된 분과 대화하기</a>
-      </div></div>` });
-    $app.querySelector('#widen').onclick = openFilters;
-    const ow = $app.querySelector('#org-widen');
-    if (ow) ow.onclick = () => openFilters({ focus: '#f-org' });
-    const rp = $app.querySelector('#replay');
-    if (rp) rp.onclick = async () => {
-      if (SERVER) { const r = await act(() => api('POST', '/api/swipes/reset-passes', {})); if (!r) return; applyServer(r); }
-      Object.keys(state.swiped).forEach(id => { if (state.swiped[id] === 'pass') delete state.swiped[id]; });
-      state.lastPass = null; save(); renderDiscover();
-    };
-    $app.querySelector('#filter-btn').onclick = openFilters;
-    if ($app.querySelector('#fpill')) $app.querySelector('#fpill').onclick = openFilters;
-    return;
-  }
-  const [top, second] = list;
-  const canUndo = state.lastPass && state.swiped[state.lastPass] === 'pass';
-  shell({ right, active: 'discover', body: `
-    <h2 class="sr-only">추천 프로필</h2>
-    <div class="deck" id="deck">${second ? cardHTML(second, true) : ''}${cardHTML(top, false)}</div>
-    <div class="actions">
-      <button class="act-undo" type="button" id="undo" aria-label="되돌리기" title="되돌리기" ${canUndo ? '' : 'disabled'}>${svg(P.undo, 22, 'stroke-width="2.4"')}</button>
-      <button class="act-btn pass" type="button" id="pass" aria-label="${esc(top.name)}님 패스">${svg(P.x, 22, 'stroke-width="3"')}<span>패스</span></button>
-      <button class="act-btn like" type="button" id="like" aria-label="${esc(top.name)}님 좋아요">${svg(P.heart, 22, 'fill="currentColor" stroke="none"')}<span>좋아요</span></button>
-    </div>
-    <p class="kbd-hint">키보드 ← 패스 · → 좋아요 · ↑ 자세히</p>` });
-  const card = $app.querySelector('.card:not(.behind)');
-  let busy = false;
-  const decide = (action, fromSwipe) => {
-    if (busy) return; busy = true;
-    const dir = action === 'like' ? 1 : -1;
-    card.style.transition = 'transform .32s ease, opacity .32s ease';
-    card.style.transform = `translate(${dir * 140}%, ${fromSwipe ? 0 : -20}px) rotate(${dir * 22}deg)`;
-    card.style.opacity = '0';
-    card.querySelector(action === 'like' ? '.stamp.like' : '.stamp.nope').style.opacity = 1;
-    const behind = $app.querySelector('.card.behind');
-    if (behind) { behind.style.transform = 'none'; behind.style.opacity = '1'; }
-    setTimeout(() => swipe(top, action), 300);
-  };
-  bindSwipe(card, decide, () => openProfileSheet(top));
-  $app.querySelector('#pass').onclick = () => decide('pass');
-  $app.querySelector('#like').onclick = () => decide('like');
-  card.querySelector('[data-detail]').onclick = e => { e.stopPropagation(); openProfileSheet(top); };
-  $app.querySelector('#undo').onclick = undo;
-  $app.querySelector('#filter-btn').onclick = openFilters;
-  if ($app.querySelector('#fpill')) $app.querySelector('#fpill').onclick = openFilters;
-  document.onkeydown = e => {
-    if (document.querySelector('.overlay') || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
-    if (e.key === 'ArrowLeft') { e.preventDefault(); decide('pass'); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); decide('like'); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); openProfileSheet(top); }
-  };
-}
-function bindSwipe(card, decide, onTap) {
-  let sx = 0, sy = 0, dx = 0, dy = 0, down = false, id = null;
-  const like = card.querySelector('.stamp.like'), nope = card.querySelector('.stamp.nope');
-  card.addEventListener('pointerdown', e => {
-    if (e.target.closest('button') || e.button > 0) return;
-    down = true; id = e.pointerId; sx = e.clientX; sy = e.clientY; dx = dy = 0;
-    card.setPointerCapture(id); card.style.transition = 'none';
-  });
-  card.addEventListener('pointermove', e => {
-    if (!down || e.pointerId !== id) return;
-    dx = e.clientX - sx; dy = e.clientY - sy;
-    card.style.transform = `translate(${dx}px, ${dy * 0.3}px) rotate(${dx / 18}deg)`;
-    like.style.opacity = Math.max(0, Math.min(1, dx / 90));
-    nope.style.opacity = Math.max(0, Math.min(1, -dx / 90));
-  });
-  const end = e => {
-    if (!down || e.pointerId !== id) return;
-    down = false;
-    const threshold = Math.min(110, card.offsetWidth * 0.28);
-    if (Math.abs(dx) > threshold) { decide(dx > 0 ? 'like' : 'pass', true); return; }
-    card.style.transition = 'transform .25s ease';
-    card.style.transform = '';
-    like.style.opacity = nope.style.opacity = 0;
-    if (e.type === 'pointerup' && Math.abs(dx) < 6 && Math.abs(dy) < 6) onTap();
-  };
-  card.addEventListener('pointerup', end);
-  card.addEventListener('pointercancel', end);
-}
-const onDiscover = () => location.hash === '#/discover' && !document.querySelector('.overlay');
-function swipe(p, action) {
-  state.swiped[p.id] = action;
+let demoTimer;
+async function answerIntro(cur, answer, reason) {
+  const p = byId(cur.person);
   if (SERVER) {
-    state.lastPass = action === 'pass' ? p.id : null;
-    save(); renderDiscover();
-    api('POST', '/api/swipes', { target: p.id, action }).then(r => {
-      if (!r.match) return;
-      upsertPeople([r.person]);
-      state.matches[p.id] = { at: Date.now(), unread: 0 };
-      if (location.hash === '#/discover') renderDiscover();
-      showMatch(byId(p.id));
-    }).catch(e => { delete state.swiped[p.id]; if (onDiscover()) renderDiscover(); toast(e.message); });
+    const r = await act(() => api('POST', '/api/intros/' + encodeURIComponent(cur.id), { answer, reason }));
+    if (!r) return;
+    applyServer(r);
+    if (r.match) { upsertPeople([r.person]); renderIntro(); showMatch(byId(r.person.id)); return; }
+    renderIntro();
+    if (answer === 'no') toast('다음 소개를 준비할게요.');
     return;
   }
-  if (action === 'pass') { state.lastPass = p.id; save(); renderDiscover(); return; }
-  state.lastPass = null;
-  if (p.likesYou) {
-    state.matches[p.id] = { at: Date.now(), unread: 0 };
-    save(); renderDiscover(); showMatch(p);
-  } else { save(); renderDiscover(); }
+  cur.mine = answer;
+  if (answer === 'no') { state.intros = []; state.introNotice = null; save(); renderIntro(); toast('다음 소개를 준비할게요.'); return; }
+  save(); renderIntro();
+  // 체험판: 잠시 뒤 상대의 답이 와요
+  clearTimeout(demoTimer);
+  demoTimer = setTimeout(() => {
+    if (!state.user || !state.intros.includes(cur)) return;
+    state.intros = [];
+    if (p.likesYou) state.matches[p.id] = { at: Date.now(), unread: 0 };
+    else state.introNotice = 'notMatched';
+    save();
+    if (location.hash === '#/intro') renderIntro();
+    if (p.likesYou) { if (onIntro()) showMatch(p); else { liveRefresh(); toast(`새 매칭! ${p.name}님도 만나 보고 싶대요.`, { label: '대화하기', run: () => go('chat/' + p.id) }); } }
+  }, 1800);
 }
-function undo() {
-  const id = state.lastPass;
-  if (!id || state.swiped[id] !== 'pass') return;
-  delete state.swiped[id];
-  state.lastPass = null;
-  save(); renderDiscover();
-  toast(`${byId(id).name}님을 다시 보여 드려요.`);
-  if (SERVER) api('DELETE', '/api/swipes/' + encodeURIComponent(id)).then(r => { applyServer(r); if (onDiscover()) renderDiscover(); }).catch(e => toast(e.message));
+function openPassSheet(cur) {
+  const p = byId(cur.person);
+  const s = openSheet(`<h2>이번 소개는 넘길까요?</h2>
+    <p style="color:var(--muted);margin-top:-4px">이유를 골라 주시면 다음 소개에 참고할게요. ${esc(p.name)}님에게는 알려지지 않아요.</p>
+    <fieldset style="border:0;padding:0;margin:0"><legend class="sr-only">넘기는 이유 (선택)</legend>
+    ${INTRO_PASS_REASONS.map(r => `<label class="check"><input type="radio" name="pr" value="${esc(r)}"><span>${esc(r)}</span></label>`).join('')}</fieldset>
+    <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="pr-cancel">취소</button><button class="btn btn-primary" type="button" id="pr-ok">넘기기</button></div>`, { label: '소개 넘기기' });
+  s.querySelector('#pr-cancel').onclick = closeSheet;
+  s.querySelector('#pr-ok').onclick = () => {
+    const r = s.querySelector('input[name=pr]:checked');
+    closeSheet();
+    answerIntro(cur, 'no', r ? r.value : null);
+  };
+}
+function introCardHTML(cur) {
+  const p = byId(cur.person), shared = sharedInterests(p);
+  const tags = [...shared, ...p.interests.filter(i => !shared.includes(i))];
+  return `<div class="intro">
+    <p class="intro-eyebrow">${dayText(cur.at)} · 첫눈 매니저가 골랐어요</p>
+    <div class="intro-note"><span class="intro-note-h">${svg(P.chat, 16, 'stroke-width="2.4"')}매니저 한마디</span><p>${esc(cur.note)}</p></div>
+    <article class="intro-card" aria-label="${esc(p.name)}, ${p.age}세">
+      <button class="intro-photo" type="button" data-detail style="${avatarStyle(p)}" aria-label="${esc(p.name)}님 프로필 자세히 보기">${p.photos && p.photos[0] ? `<img src="${esc(p.photos[0])}" alt="">` : `<span class="avatar-face" aria-hidden="true">${initial(p)}</span>`}</button>
+      <div class="intro-body">
+        ${badges(p, 'light')}
+        <h2>${esc(p.name)} <small>${p.age}</small></h2>
+        <div class="intro-meta">${[p.job, p.region, distText(p.dist)].filter(Boolean).map(esc).join(' · ')}</div>
+        <div class="card-tags">${tags.map(t => `<span class="tag ${shared.includes(t) ? 'shared' : ''}">${esc(t)}</span>`).join('')}</div>
+        <button class="btn btn-ghost btn-block" type="button" data-detail>프로필 자세히 보기</button>
+      </div>
+    </article>
+    <p class="intro-due">${dayText(cur.expiresAt)}까지 답해 주세요. 둘 다 '만나 볼게요'를 눌러야 대화가 열려요.</p>
+    <div class="intro-actions">
+      <button class="btn btn-ghost" type="button" id="i-no">이번엔 넘길게요</button>
+      <button class="btn btn-primary" type="button" id="i-yes">${svg(P.heart, 18, 'fill="currentColor" stroke="none"')}만나 볼게요</button>
+    </div></div>`;
+}
+function renderIntro() {
+  setTitle('소개');
+  const u = state.user, cur = currentIntro();
+  const right = `<button class="icon-btn" type="button" id="prefs-btn" aria-label="원하는 상대 설정">${ICON.sliders}</button>`;
+  let body;
+  if (cur && !cur.mine) body = introCardHTML(cur);
+  else if (cur) {
+    const p = byId(cur.person);
+    body = `<div class="intro-wait">${avatar(p, 'ring intro-av')}
+      <h2>${esc(p.name)}님의 답을 기다리고 있어요</h2>
+      <p>${esc(p.name)}님도 '만나 볼게요'를 누르면 바로 대화가 열려요.<br>${dayText(cur.expiresAt)}까지 답이 없으면 다음 분을 소개해 드릴게요.</p>
+      <button class="btn btn-ghost" type="button" data-detail>프로필 다시 보기</button></div>`;
+  } else if (u.introPause) {
+    body = `<div class="empty">${emptyIcon('moon')}<h2>소개를 잠시 쉬고 있어요</h2>
+      <p>쉬는 동안에는 새로운 분을 소개해 드리지 않고, 다른 분에게도 소개되지 않아요.<br>매칭된 분과의 대화는 그대로 이어갈 수 있어요.</p>
+      <div class="stack"><button class="btn btn-primary" type="button" id="resume">다시 소개 받기</button></div></div>`;
+  } else {
+    const c = completeness(u);
+    body = `<div class="intro-wait">
+      <div class="intro-ic" aria-hidden="true">${svg(P.heart, 30, 'fill="currentColor" stroke="none"')}</div>
+      ${state.introNotice === 'notMatched' ? '<p class="intro-notice">지난 소개는 아쉽게도 이어지지 않았어요. 더 잘 맞는 분을 찾아 볼게요.</p>' : ''}
+      <h2>다음 소개를 준비하고 있어요</h2>
+      <p>첫눈 매니저가 프로필을 하나하나 보고, 잘 맞을 것 같은 분을 골라 소개해 드려요. 보통 일주일에 1~2번, 한 분씩이에요.</p>
+      ${SERVER ? '' : '<div class="demo-box"><p>체험판에서는 매니저 대신 예시 프로필 중에서 골라 바로 소개해 드려요.</p><button class="btn btn-primary btn-block" type="button" id="demo-intro">소개 받아 보기</button></div>'}
+    </div>
+    <ol class="intro-steps">
+      <li><b>매니저가 골라요</b><span>서로 원하는 나이·거리, 관심사와 생활 습관을 보고 골라요.</span></li>
+      <li><b>프로필과 한마디를 받아요</b><span>왜 소개하는지 매니저 한마디를 함께 보내 드려요.</span></li>
+      <li><b>둘 다 '만나 볼게요'면 대화</b><span>넘겨도 이유는 상대에게 알려지지 않아요.</span></li>
+    </ol>
+    <div class="card-box">
+      <div class="row-item"><div><span>원하는 상대</span><div class="sub">${prefsSummary(u)}</div></div><button class="btn btn-ghost btn-sm" type="button" id="prefs-edit">바꾸기</button></div>
+      ${c.pct < 100 ? `<div class="row-item"><div><span>프로필 완성도 ${c.pct}%</span><div class="sub">${esc(c.todo[0])}</div></div><a class="btn btn-ghost btn-sm" href="#/edit">채우기</a></div>` : ''}
+    </div>`;
+  }
+  shell({ right, active: 'intro', body });
+  const q = s => $app.querySelector(s);
+  q('#prefs-btn').onclick = openPrefs;
+  if (q('#prefs-edit')) q('#prefs-edit').onclick = openPrefs;
+  $app.querySelectorAll('[data-detail]').forEach(b => b.onclick = () => openProfileSheet(byId(cur.person)));
+  if (q('#i-yes')) q('#i-yes').onclick = () => answerIntro(cur, 'yes');
+  if (q('#i-no')) q('#i-no').onclick = () => openPassSheet(cur);
+  if (q('#resume')) q('#resume').onclick = () => setIntroPause(false);
+  if (q('#demo-intro')) q('#demo-intro').onclick = () => {
+    if (demoSendIntro()) renderIntro();
+    else toast('조건에 맞는 예시 프로필을 모두 소개받았어요. 원하는 상대 조건을 넓혀 보세요.');
+  };
+}
+async function setIntroPause(v) {
+  if (SERVER) { const r = await act(() => api('PATCH', '/api/me', { introPause: v })); if (!r) return false; applyServer(r); }
+  else { state.user.introPause = v; save(); }
+  toast(v ? '소개를 잠시 쉬어요. 언제든 다시 켤 수 있어요.' : '다시 소개를 받아요.');
+  if (location.hash === '#/intro') renderIntro();
+  return true;
 }
 function showMatch(p) {
   const me = meAsProfile();
@@ -1235,71 +1213,57 @@ function showMatch(p) {
       <div class="av" style="${avatarStyle(me)}">${me.photos && me.photos[0] ? `<img src="${esc(me.photos[0])}" alt="">` : `<span class="ini">${initial(me)}</span>`}</div>
       <div class="av" style="${avatarStyle(p)}">${p.photos && p.photos[0] ? `<img src="${esc(p.photos[0])}" alt="">` : `<span class="ini">${initial(p)}</span>`}</div>
     </div>
-    <h2>서로 좋아요!</h2>
-    <p>${esc(p.name)}님도 ${esc(state.user.name)}님을 좋아해요.${sharedInterests(p).length ? `<br>둘 다 <strong>${esc(josa(sharedInterests(p).slice(0, 2).join(', '), '을/를'))}</strong> 좋아하네요.` : ''}</p>
+    <h2>서로 만나 보고 싶대요!</h2>
+    <p>${esc(p.name)}님도 '만나 볼게요'를 눌렀어요.${sharedInterests(p).length ? `<br>둘 다 <strong>${esc(josa(sharedInterests(p).slice(0, 2).join(', '), '을/를'))}</strong> 좋아하네요.` : ''}</p>
     <div class="sheet-actions">
       <button class="btn btn-primary" type="button" id="m-chat" autofocus>지금 대화하기</button>
-      <button class="btn btn-ghost" type="button" id="m-later">계속 둘러보기</button>
+      <button class="btn btn-ghost" type="button" id="m-later">나중에 할게요</button>
     </div></div>`, { center: true, label: `${p.name}님과 매칭됐어요` });
   sheet.querySelector('#m-chat').onclick = () => { closeSheet(); go('chat/' + p.id); };
   sheet.querySelector('#m-later').onclick = closeSheet;
 }
-function openFilters({ focus } = {}) {
-  const f = { ...state.filters }, u = state.user;
+// 원하는 상대: 매니저가 소개할 때 참고해요
+function openPrefs() {
+  const u = state.user, f = prefsOf(u);
   let orgOk = !u.avoidKnown;
-  const s = openSheet(`<h2>필터</h2>
-    <div class="field" role="radiogroup" aria-labelledby="lb-fs"><span class="label" id="lb-fs">신분</span><div class="seg seg-4">
-      ${[['all', '모두'], ['student', '대학생'], ['worker', '직장인'], ['other', '그 외']].map(([v, l]) => `<input type="radio" name="fs" id="fs-${v}" value="${v}" ${f.status === v ? 'checked' : ''}><label for="fs-${v}">${l}</label>`).join('')}
-    </div></div>
-    <div class="row-item" style="margin:-6px 0 14px"><div><label for="f-ver">인증된 사람만 보기</label><div class="sub">학교·회사 메일로 인증한 사람만 보여요</div></div>
-      <span class="switch"><input type="checkbox" role="switch" id="f-ver" ${f.verifiedOnly ? 'checked' : ''}><span></span></span></div>
-    ${u.verified ? `<div class="row-item" style="margin:-6px 0 14px"><div><label for="f-org">같은 ${orgKind(u)} 사람도 보기</label><div class="sub">서로 괜찮다고 한 사람만 보여요</div></div>
-      <span class="switch"><input type="checkbox" role="switch" id="f-org" ${orgOk ? 'checked' : ''}><span></span></span></div>` : ''}
+  const s = openSheet(`<h2>원하는 상대</h2>
+    <p style="color:var(--muted);margin-top:-4px">매니저가 소개할 때 참고해요. 서로의 조건이 맞는 분만 소개해 드려요.</p>
     <div class="field"><span class="label">나이 <span class="range-val" id="age-v">${f.ageMin}~${f.ageMax}세</span></span>
       <div class="dual" id="age-dual"><div class="dual-track" aria-hidden="true"><i></i></div>
         <input type="range" id="a-min" min="19" max="60" value="${f.ageMin}" aria-label="최소 나이">
         <input type="range" id="a-max" min="19" max="60" value="${f.ageMax}" aria-label="최대 나이"></div>
       <div class="range-scale" aria-hidden="true"><span>19세</span><span>60세</span></div></div>
-    <div class="field"><label for="dist">최대 거리 <span class="range-val" id="dist-v">${f.maxDist >= 500 ? '전국' : f.maxDist + 'km'}</span></label>
+    <div class="field"><label for="dist">거리 <span class="range-val" id="dist-v">${f.maxDist >= 500 ? '상관없음' : f.maxDist + 'km 이내'}</span></label>
       <input class="range-1" type="range" id="dist" min="5" max="500" step="5" value="${f.maxDist}">
-      <div class="range-scale" aria-hidden="true"><span>5km</span><span>전국</span></div></div>
-    <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="f-reset">초기화</button><button class="btn btn-primary" type="button" id="f-apply">적용하기</button></div>`, { label: '필터' });
-  const amin = s.querySelector('#a-min'), amax = s.querySelector('#a-max'), dist = s.querySelector('#dist');
+      <div class="range-scale" aria-hidden="true"><span>5km</span><span>상관없음</span></div></div>
+    ${u.verified ? `<div class="row-item" style="margin:-6px 0 14px"><div><label for="f-org">같은 ${orgKind(u)} 사람도 괜찮아요</label><div class="sub">상대도 괜찮다고 한 경우에만 소개해요</div></div>
+      <span class="switch"><input type="checkbox" role="switch" id="f-org" ${orgOk ? 'checked' : ''}><span></span></span></div>` : ''}
+    <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="f-reset">초기화</button><button class="btn btn-primary" type="button" id="f-apply">저장하기</button></div>`, { label: '원하는 상대' });
+  const amin = s.querySelector('#a-min'), amax = s.querySelector('#a-max'), dist = s.querySelector('#dist'), dual = s.querySelector('#age-dual');
   const sync = src => {
     let a = +amin.value, b = +amax.value;
     if (a > b) { if (src === amin) b = a; else a = b; amin.value = a; amax.value = b; }
     f.ageMin = a; f.ageMax = b; f.maxDist = +dist.value;
     s.querySelector('#age-v').textContent = `${a}~${b}세`;
-    s.querySelector('#dist-v').textContent = f.maxDist >= 500 ? '전국' : f.maxDist + 'km';
+    s.querySelector('#dist-v').textContent = f.maxDist >= 500 ? '상관없음' : f.maxDist + 'km 이내';
     const pct = (el, v) => (v - el.min) / (el.max - el.min);
     dual.style.setProperty('--pa', pct(amin, a)); dual.style.setProperty('--pb', pct(amax, b));
     dist.style.setProperty('--p', pct(dist, f.maxDist));
   };
-  const dual = s.querySelector('#age-dual');
   amin.oninput = () => sync(amin); amax.oninput = () => sync(amax); dist.oninput = () => sync(dist);
   bindDual(dual, amin, amax, sync);
   sync();
-  s.querySelectorAll('input[name=fs]').forEach(r => r.onchange = () => { f.status = r.value; });
-  const ver = s.querySelector('#f-ver');
-  ver.onchange = () => { f.verifiedOnly = ver.checked; };
   const org = s.querySelector('#f-org');
   if (org) org.onchange = () => { orgOk = org.checked; };
-  if (focus && s.querySelector(focus)) s.querySelector(focus).focus();
-  s.querySelector('#f-reset').onclick = () => {
-    amin.value = 19; amax.value = 45; dist.value = 100; sync();
-    s.querySelector('#fs-all').checked = true; f.status = 'all'; ver.checked = false; f.verifiedOnly = false;
-  };
+  s.querySelector('#f-reset').onclick = () => { amin.value = DEFAULT_PREFS.ageMin; amax.value = DEFAULT_PREFS.ageMax; dist.value = DEFAULT_PREFS.maxDist; sync(); };
   s.querySelector('#f-apply').onclick = async () => {
-    const orgChanged = !!u.verified && u.avoidKnown !== !orgOk;
-    state.filters = f; closeSheet();
-    if (orgChanged) {
-      if (SERVER) { const r = await act(() => api('PATCH', '/api/me', { avoidKnown: !orgOk })); if (r) applyServer(r); }
-      else u.avoidKnown = !orgOk;
-    }
-    save();
-    const n = candidates().length;
-    renderDiscover();
-    toast(n ? `조건에 맞는 분이 ${n}명 있어요.` : '조건에 맞는 분이 없어요. 범위를 넓혀 보세요.');
+    const patch = { prefs: { ageMin: f.ageMin, ageMax: f.ageMax, maxDist: f.maxDist } };
+    if (u.verified && u.avoidKnown !== !orgOk) patch.avoidKnown = !orgOk;
+    if (SERVER) { const r = await act(() => api('PATCH', '/api/me', patch)); if (!r) return; applyServer(r); }
+    else { u.prefs = patch.prefs; if ('avoidKnown' in patch) u.avoidKnown = patch.avoidKnown; save(); }
+    closeSheet();
+    route();
+    toast('저장했어요. 다음 소개부터 반영돼요.');
   };
 }
 
@@ -1381,8 +1345,8 @@ function renderMatches() {
   let body;
   if (!ids.length) {
     body = `<div class="empty">${emptyIcon('heart')}<h2>아직 매칭된 분이 없어요</h2>
-      <p>마음에 드는 분께 좋아요를 눌러 보세요.<br>상대도 좋아요를 누르면 여기에서 대화할 수 있어요.</p>
-      <div class="stack"><a class="btn btn-primary" href="#/discover">둘러보러 가기</a></div></div>`;
+      <p>소개받은 분께 '만나 볼게요'를 누르고,<br>상대도 같은 답을 하면 여기에서 대화할 수 있어요.</p>
+      <div class="stack"><a class="btn btn-primary" href="#/intro">소개 보러 가기</a></div></div>`;
   } else {
     body = `${fresh.length ? `<h2 class="sec-title">새로운 매칭 ${fresh.length}</h2>
       <div class="new-row">${fresh.map(id => { const p = byId(id); return `<a href="#/chat/${id}" aria-label="${esc(p.name)}님과 대화 시작">${avatar(p, 'ring')}${esc(p.name)}</a>`; }).join('')}</div>` : ''}
@@ -1559,7 +1523,6 @@ function renderProfile() {
   setTitle('내 프로필');
   const u = state.user, me = meAsProfile(), c = completeness(u);
   const matchN = Object.keys(state.matches).filter(id => !isBlocked(id)).length;
-  const likeN = Object.values(state.swiped).filter(v => v === 'like').length;
   shell({ title: '내 프로필', active: 'profile', right: `<button class="icon-btn" type="button" id="to-settings" aria-label="설정">${ICON.gear}</button>`, body: `
     <div class="me-head">${avatar(me)}<h2>${esc(u.name)}, ${u.age}${vcheck(u)}</h2><p>${esc(u.job)} · ${esc(u.region)}</p>${badges(u, 'light center')}</div>
     <div class="card-box"><h3>프로필 완성도 <span style="color:var(--primary)">${c.pct}%</span></h3>
@@ -1571,7 +1534,7 @@ function renderProfile() {
       <div class="row-item"><span>${fieldLabel(u.status)}</span><strong>${esc(u.field)}</strong></div>
       <div style="margin-top:8px">${verifyBox(u.verified, u.status)}</div></div>
     <div class="card-box"><h3>활동</h3>
-      <div class="row-item"><span>보낸 좋아요</span><strong>${likeN}</strong></div>
+      <div class="row-item"><span>받은 소개</span><strong>${state.introTotal || 0}</strong></div>
       <div class="row-item"><span>매칭</span><strong>${matchN}</strong></div></div>
     <div class="card-box"><h3>소개</h3><p style="margin:0;white-space:pre-wrap">${esc(u.bio)}</p>
       ${u.prompt && u.prompt.a ? `<div class="prompt-box"><div class="q">요즘 빠져 있는 것</div><div class="a">${esc(u.prompt.a)}</div></div>` : ''}
@@ -1693,11 +1656,15 @@ function renderSettings() {
   const st = state.settings;
   const blocked = state.blocked.map(byId).filter(Boolean);
   shell({ title: '설정', back: 'profile', body: `
+    <div class="card-box"><h3>소개</h3>
+      <div class="row-item"><div><span>원하는 상대</span><div class="sub">${prefsSummary(state.user)}</div></div><button class="btn btn-ghost btn-sm" type="button" id="s-prefs">바꾸기</button></div>
+      <div class="row-item"><div><label for="s-pause">소개 잠시 쉬기</label><div class="sub">쉬는 동안 새 소개를 받지 않고, 다른 분에게도 소개되지 않아요</div></div>
+        <span class="switch"><input type="checkbox" role="switch" id="s-pause" ${state.user.introPause ? 'checked' : ''}><span></span></span></div></div>
     <div class="card-box"><h3>화면</h3>
       <div class="row-item"><label for="s-theme">테마</label><select class="input small" id="s-theme">
         ${[['system', '기기 설정 따르기'], ['light', '밝게'], ['dark', '어둡게']].map(([v, l]) => `<option value="${v}" ${st.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
     <div class="card-box"><h3>알림</h3>
-      <div class="row-item"><div><label for="s-notify">새 매칭·메시지 알림</label><div class="sub">정식 앱에서 푸시 알림으로 받아요</div></div>
+      <div class="row-item"><div><label for="s-notify">새 소개·매칭·메시지 알림</label><div class="sub">새 소개도 알려 드려요 · 정식 앱에서 푸시 알림으로 받아요</div></div>
         <span class="switch"><input type="checkbox" role="switch" id="s-notify" ${st.notify ? 'checked' : ''}><span></span></span></div>
     </div>
     <div class="card-box"><h3>혜택·광고 수신 <span style="color:var(--muted);font-weight:500;font-size:13px">(선택)</span></h3>
@@ -1722,6 +1689,8 @@ function renderSettings() {
       ${SERVER ? '<button class="btn btn-ghost btn-block" type="button" id="s-logout" style="margin-bottom:8px">로그아웃</button>' : ''}
       <button class="btn btn-danger btn-block" type="button" id="s-reset">${SERVER ? '탈퇴하기' : '모든 데이터 삭제하고 탈퇴'}</button></div>` });
   const q = s => $app.querySelector(s);
+  q('#s-prefs').onclick = openPrefs;
+  q('#s-pause').onchange = async ev => { if (!(await setIntroPause(ev.target.checked))) renderSettings(); };
   q('#s-theme').onchange = ev => { st.theme = ev.target.value; save(); applyTheme(); };
   q('#s-notify').onchange = ev => { st.notify = ev.target.checked; save(); toast(st.notify ? '알림을 켰어요.' : '알림을 껐어요.'); };
   const CONSENT_NAMES = { marketing: '마케팅 목적의 개인정보 이용', ads: '광고성 정보 수신', nightAds: '야간 광고성 정보 수신' };
@@ -1739,7 +1708,7 @@ function renderSettings() {
     else state.user.avoidKnown = !ev.target.checked;
     save();
     const k = orgKind(state.user);
-    toast(ev.target.checked ? `같은 ${k} 사람도 추천돼요. (서로 괜찮다고 한 경우만)` : `같은 ${k} 사람은 서로 보이지 않아요.`);
+    toast(ev.target.checked ? `같은 ${k} 사람도 소개받을 수 있어요. (서로 괜찮다고 한 경우만)` : `같은 ${k} 사람은 서로 보이지 않아요.`);
   };
   $app.querySelectorAll('[data-unblock]').forEach(b => b.onclick = async () => {
     const id = b.dataset.unblock;

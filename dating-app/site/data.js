@@ -102,6 +102,52 @@ const SMOKING = ['비흡연', '가끔 피워요', '흡연', '전자담배'];
 const MAX_PERSONALITY = 3;
 const emptyDetails = () => ({ personality: [], mbti: '', body: '', weight: null, weightPublic: true, drink: '', smoke: '' });
 
+// 운영자 소개(주선) 방식: 두 사람이 얼마나 잘 맞을지 점수와 이유를 계산해요.
+// 운영자가 후보를 고를 때 참고용이고, 최종 결정은 운영자가 해요.
+// a, b: { age, region, interests, details, status }
+const INTRO_DAYS = 3; // 소개를 받은 뒤 답할 수 있는 기간
+const INTRO_PASS_REASONS = ['사진·분위기가 끌리지 않아요', '나이가 잘 맞지 않아요', '거리가 멀어요', '관심사가 달라요', '지금은 쉬고 싶어요', '기타'];
+function introMatch(a, b) {
+  const good = [], warn = [];
+  let score = 0;
+  const shared = (a.interests || []).filter(i => (b.interests || []).includes(i));
+  if (shared.length) { score += shared.length * 12; good.push(`관심사 ${shared.length}개 겹침: ${shared.join(', ')}`); }
+  const gap = Math.abs((a.age || 0) - (b.age || 0));
+  score += Math.max(0, 20 - gap * 4);
+  if (gap >= 7) warn.push(`나이 차 ${gap}살`); else good.push(gap ? `나이 차 ${gap}살` : '동갑');
+  const sa = String(a.region || '').split(' ')[0], sb = String(b.region || '').split(' ')[0];
+  const km = regionDistance(a.region, b.region);
+  if (a.region && a.region === b.region) { score += 15; good.push(`같은 동네 (${a.region})`); }
+  else if (sa && sa === sb) { score += 10; good.push(`같은 지역 (${sa})${km ? ` · 약 ${km}km` : ''}`); }
+  else if (km != null && km <= 40) { score += 6; good.push(`가까워요 · 약 ${km}km`); }
+  else if (km != null) { score -= Math.min(15, Math.round(km / 20)); warn.push(`거리가 멀어요 · 약 ${km}km`); }
+  const da = a.details || {}, db = b.details || {};
+  const pers = (da.personality || []).filter(x => (db.personality || []).includes(x));
+  if (pers.length) { score += pers.length * 5; good.push(`성격: 둘 다 ${pers.join(', ')}`); }
+  if (da.smoke && db.smoke) {
+    const na = da.smoke === '비흡연', nb = db.smoke === '비흡연';
+    if (na && nb) { score += 6; good.push('둘 다 비흡연'); }
+    else if (na !== nb) { score -= 10; warn.push(`흡연: ${da.smoke} / ${db.smoke}`); }
+  }
+  if (da.drink && db.drink) {
+    const lv = x => DRINKING.indexOf(x), d = Math.abs(lv(da.drink) - lv(db.drink));
+    if (d === 0) { score += 3; good.push(`음주: 둘 다 ${da.drink}`); } else if (d === 2) { score -= 4; warn.push(`음주: ${da.drink} / ${db.drink}`); }
+  }
+  if (a.status && a.status === b.status && STATUS[a.status] && a.status !== 'other') { score += 3; good.push(`둘 다 ${STATUS[a.status].l}`); }
+  return { score, good, warn, shared };
+}
+// 소개할 때 두 사람 모두에게 보여 줄 '운영자 한마디' 초안
+function suggestIntroNote(a, b) {
+  const m = introMatch(a, b), bits = [];
+  if (m.shared.length) bits.push(`두 분 모두 ${m.shared.slice(0, 2).map(x => `'${x}'`).join('와 ')}에 관심이 많아요`);
+  const pers = ((a.details || {}).personality || []).filter(x => ((b.details || {}).personality || []).includes(x));
+  if (pers.length) bits.push(`둘 다 ${pers[0]} 편이에요`);
+  const sa = String(a.region || '').split(' ')[0];
+  if (sa && sa === String(b.region || '').split(' ')[0]) bits.push(`${sa}에 살아서 만나기도 편해요`);
+  if (!bits.length) bits.push('서로 다른 매력이 잘 어울릴 것 같아요');
+  return bits.join('. ') + '. 편하게 이야기 나눠 보세요.';
+}
+
 const PROFILES = [
   { id: 'p1', name: '서연', age: 27, gender: 'F', region: '서울 마포구', dist: 3, job: 'UX 디자이너', height: 164,
     interests: ['전시회', '카페투어', '사진', '여행'], emoji: '🎨', hue: 340, likesYou: true,

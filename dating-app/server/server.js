@@ -40,7 +40,7 @@ const db = open(DATA_DIR);
 
 // 사이트와 같은 목록(관심사·지역·직종 등)을 쓰기 위해 site/data.js 를 읽어요
 const SHARED = vm.runInNewContext(fs.readFileSync(path.join(SITE_DIR, 'data.js'), 'utf8') +
-  ';({ INTERESTS, REGIONS, regionDistance, STATUS, JOB_FIELDS, MAJOR_FIELDS, FREE_MAIL, PERSONALITY, MBTI_TYPES, BODY_TYPES, DRINKING, SMOKING, MAX_PERSONALITY })');
+  ';({ INTERESTS, REGIONS, regionDistance, STATUS, JOB_FIELDS, MAJOR_FIELDS, FREE_MAIL, PERSONALITY, MBTI_TYPES, BODY_TYPES, DRINKING, SMOKING, MAX_PERSONALITY, introMatch, suggestIntroNote, INTRO_DAYS, INTRO_PASS_REASONS })');
 
 const LEGAL = {
   company: env.COMPANY_NAME || '', ceo: env.COMPANY_CEO || '', bizNo: env.COMPANY_BIZ_NO || '',
@@ -140,6 +140,15 @@ function cleanDetails(d) {
   }
   return { personality, mbti: one(d.mbti, SHARED.MBTI_TYPES), body: one(d.body, SHARED.BODY_TYPES), weight, weightPublic: d.weightPublic !== false, drink: one(d.drink, SHARED.DRINKING), smoke: one(d.smoke, SHARED.SMOKING) };
 }
+// 원하는 상대: 나이 범위와 거리 (운영자가 소개할 때 참고해요)
+const DEFAULT_PREFS = { ageMin: 19, ageMax: 45, maxDist: 100 };
+function cleanPrefs(p) {
+  p = p && typeof p === 'object' ? p : {};
+  const n = (v, lo, hi, d) => { const x = Math.round(+v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
+  const ageMin = n(p.ageMin, MIN_AGE, 60, DEFAULT_PREFS.ageMin), ageMax = n(p.ageMax, ageMin, 60, Math.max(ageMin, DEFAULT_PREFS.ageMax));
+  return { ageMin, ageMax, maxDist: n(p.maxDist, 5, 500, DEFAULT_PREFS.maxDist) };
+}
+const parsePrefs = u => { try { return cleanPrefs(JSON.parse(u.prefs || '{}')); } catch { return { ...DEFAULT_PREFS }; } };
 const parseDetails = u => { try { return JSON.parse(u.details || '{}'); } catch { return {}; } };
 // 다른 사람에게는 공개하지 않은 몸무게를 빼고 보여 줘요
 function publicDetails(u) {
@@ -189,6 +198,7 @@ function meJSON(u) {
     region: u.region, status: u.status, field: u.field, job: u.job, height: u.height, interests: JSON.parse(u.interests),
     bio: u.bio, prompt: { q: '요즘 빠져 있는 것', a: u.prompt || '' }, details: parseDetails(u), photos: JSON.parse(u.photos).map(n => '/api/photos/' + n),
     verified: u.verified_type ? { type: u.verified_type, domain: u.org_domain, at: u.verified_at } : null,
+    prefs: parsePrefs(u), introPause: !!u.intro_pause,
     avoidKnown: u.same_org_ok !== 1, marketing: !!u.marketing, ads: !!u.ads, nightAds: !!u.night_ads, joinedAt: u.created_at,
   };
 }
@@ -206,30 +216,31 @@ const blockedEither = (x, y) => !!db.prepare('SELECT 1 FROM blocks WHERE (user_i
 const getMatch = (x, y) => { const [a, b] = pair(x, y); return db.prepare('SELECT * FROM matches WHERE a = ? AND b = ?').get(a, b); };
 const prefOk = (me, u) => (me.interested_in === 'A' || me.interested_in === u.gender) && (u.interested_in === 'A' || u.interested_in === me.gender);
 
-// 추천 후보: 서로 원하는 성별, 넘기지 않음, 차단 없음, 같은 소속은 둘 다 괜찮다고 했을 때만
-function discover(me) {
-  const rows = db.prepare(`
-    SELECT u.* FROM users u
-    WHERE u.id != ? AND u.banned = 0
-      AND NOT EXISTS (SELECT 1 FROM swipes s WHERE s.user_id = ? AND s.target_id = u.id)
-      AND NOT EXISTS (SELECT 1 FROM blocks k WHERE (k.user_id = ? AND k.target_id = u.id) OR (k.user_id = u.id AND k.target_id = ?))
-    ORDER BY u.last_seen DESC LIMIT 500`).all(me.id, me.id, me.id, me.id);
-  let hiddenByMe = 0;
-  const pool = [];
-  for (const u of rows) {
-    if (!prefOk(me, u)) continue;
-    if (me.org_domain && u.org_domain === me.org_domain) {
-      if (u.same_org_ok !== 1) continue;                 // 상대가 피하고 싶다고 함
-      if (me.same_org_ok !== 1) { hiddenByMe++; continue; } // 내 설정 때문에 숨김
-    }
-    pool.push(personJSON(u, me));
+/* ---------------- 운영자 소개 ---------------- */
+const shape = u => ({ age: calcAge(u.birth), region: u.region, interests: JSON.parse(u.interests), details: parseDetails(u), status: u.status });
+// waiting: 답을 기다리는 중 / matched: 둘 다 만나 볼게요 / declined: 한 명이라도 넘김 / expired: 기한 지남
+function introStatus(i, t = now()) {
+  if (i.ans_a === 'no' || i.ans_b === 'no') return 'declined';
+  if (i.ans_a === 'yes' && i.ans_b === 'yes') return 'matched';
+  return t > i.expires_at ? 'expired' : 'waiting';
+}
+const OPEN_INTRO_SQL = "expires_at > ? AND COALESCE(ans_a, '') != 'no' AND COALESCE(ans_b, '') != 'no' AND NOT (COALESCE(ans_a, '') = 'yes' AND COALESCE(ans_b, '') = 'yes')";
+const openIntroOf = id => db.prepare(`SELECT * FROM intros WHERE (a = ? OR b = ?) AND ${OPEN_INTRO_SQL}`).get(id, id, now());
+function myIntros(me) {
+  const t = now(), list = [];
+  let notice = null;
+  for (const i of db.prepare('SELECT * FROM intros WHERE a = ? OR b = ? ORDER BY created_at DESC LIMIT 20').all(me.id, me.id)) {
+    const mineA = i.a === me.id, other = getUser(mineA ? i.b : i.a), mine = mineA ? i.ans_a : i.ans_b;
+    const st = introStatus(i, t);
+    if (st === 'waiting' && other && !blockedEither(me.id, other.id)) list.push({ id: i.id, person: personJSON(other, me), note: i.note, at: i.created_at, expiresAt: i.expires_at, mine });
+    // 내가 '만나 볼게요'라고 했는데 이어지지 않은 최근 소개는 부드럽게 알려 줘요
+    else if (!notice && !list.length && mine === 'yes' && (st === 'declined' || st === 'expired') && t - i.created_at < 10 * DAY) notice = 'notMatched';
+    if (st !== 'waiting' && !list.length) break;
   }
-  return { pool, hiddenByMe };
+  return { intros: list, introNotice: list.length ? null : notice, introTotal: count('SELECT COUNT(*) n FROM intros WHERE a = ? OR b = ?', me.id, me.id) };
 }
 
 function bootstrap(me) {
-  const swipes = {};
-  for (const s of db.prepare('SELECT target_id, action FROM swipes WHERE user_id = ?').all(me.id)) swipes[s.target_id] = s.action;
   const blocked = db.prepare('SELECT target_id FROM blocks WHERE user_id = ?').all(me.id).map(r => r.target_id);
   const people = {}, matches = {}, messages = {};
   for (const m of db.prepare('SELECT * FROM matches WHERE a = ? OR b = ?').all(me.id, me.id)) {
@@ -243,7 +254,7 @@ function bootstrap(me) {
     matches[other] = { at: m.created_at, unread: msgs.filter(x => x.sender !== me.id && x.at > myRead).length, seen: myRead > 0 };
   }
   for (const id of blocked) if (!people[id]) { const u = getUser(id); if (u) people[id] = personJSON(u, me); }
-  return { user: meJSON(me), swipes, blocked, matches, messages, people: Object.values(people), ...discover(me) };
+  return { user: meJSON(me), blocked, matches, messages, people: Object.values(people), ...myIntros(me) };
 }
 
 /* ---------------- 실시간 (Server-Sent Events) ---------------- */
@@ -413,7 +424,6 @@ route('POST', '/api/signup', ({ req, res, body }) => {
 
 route('POST', '/api/logout', ({ req, res }) => { endSession(req, res); return { ok: true }; });
 route('GET', '/api/me', ({ req }) => bootstrap(needUser(req)));
-route('GET', '/api/discover', ({ req }) => discover(needUser(req)));
 
 route('PATCH', '/api/me', ({ req, body }) => {
   const me = needUser(req);
@@ -428,6 +438,8 @@ route('PATCH', '/api/me', ({ req, body }) => {
   if ('status' in o && o.status !== me.status) Object.assign(o, { verified_type: null, org_domain: null, verified_at: null }); // 신분이 바뀌면 인증도 다시
   if ('photos' in body) o.photos = JSON.stringify(savePhotos(body.photos, JSON.parse(me.photos)));
   if ('avoidKnown' in body) o.same_org_ok = body.avoidKnown ? 0 : 1;
+  if ('prefs' in body) o.prefs = JSON.stringify(cleanPrefs(body.prefs));
+  if ('introPause' in body) o.intro_pause = body.introPause ? 1 : 0;
   const consentChanges = {};
   for (const [k, col] of [['marketing', 'marketing'], ['ads', 'ads'], ['nightAds', 'night_ads']]) {
     if (k in body) { o[col] = body[k] ? 1 : 0; consentChanges[k] = !!body[k]; }
@@ -464,33 +476,28 @@ route('DELETE', '/api/me', ({ req, res }) => {
   return { ok: true };
 });
 
-// 좋아요 / 패스
-route('POST', '/api/swipes', ({ req, body }) => {
+// 소개에 답하기: 둘 다 '만나 볼게요'면 매칭돼요
+route('POST', '/api/intros/:id', ({ req, params, body }) => {
   const me = needUser(req);
-  limit('sw:' + me.id, 600, 864e5);
-  const target = getUser(str(body.target, 40));
-  if (!target || target.id === me.id) throw new HttpError(404, '상대를 찾을 수 없어요.');
-  if (!['like', 'pass'].includes(body.action)) throw bad('잘못된 요청이에요.');
-  if (blockedEither(me.id, target.id)) throw new HttpError(404, '상대를 찾을 수 없어요.');
-  db.prepare('INSERT INTO swipes (user_id, target_id, action, at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, target_id) DO UPDATE SET action = excluded.action, at = excluded.at')
-    .run(me.id, target.id, body.action, now());
-  if (body.action !== 'like') return { match: false };
-  const back = db.prepare("SELECT 1 FROM swipes WHERE user_id = ? AND target_id = ? AND action = 'like'").get(target.id, me.id);
-  if (!back || !prefOk(me, target) || getMatch(me.id, target.id)) return { match: false };
-  const [a, b] = pair(me.id, target.id);
-  db.prepare('INSERT INTO matches (a, b, created_at) VALUES (?, ?, ?)').run(a, b, now());
-  push(target.id, { type: 'match', person: personJSON(me, target), at: now() });
-  return { match: true, person: personJSON(target, me) };
-});
-route('DELETE', '/api/swipes/:id', ({ req, params }) => {
-  const me = needUser(req);
-  db.prepare("DELETE FROM swipes WHERE user_id = ? AND target_id = ? AND action = 'pass'").run(me.id, params.id);
-  return discover(me);
-});
-route('POST', '/api/swipes/reset-passes', ({ req }) => {
-  const me = needUser(req);
-  db.prepare("DELETE FROM swipes WHERE user_id = ? AND action = 'pass'").run(me.id);
-  return discover(me);
+  limit('in:' + me.id, 60, 3600e3);
+  const i = db.prepare('SELECT * FROM intros WHERE id = ? AND (a = ? OR b = ?)').get(params.id, me.id, me.id);
+  if (!i) throw new HttpError(404, '소개를 찾을 수 없어요.');
+  const mineA = i.a === me.id, otherId = mineA ? i.b : i.a, other = getUser(otherId);
+  if (!other || blockedEither(me.id, otherId)) throw new HttpError(404, '소개를 찾을 수 없어요.');
+  if (introStatus(i) !== 'waiting') throw new HttpError(409, '이미 끝난 소개예요.');
+  if ((mineA ? i.ans_a : i.ans_b)) throw new HttpError(409, '이미 답했어요.');
+  if (!['yes', 'no'].includes(body.answer)) throw bad('잘못된 요청이에요.');
+  const reason = body.answer === 'no' && SHARED.INTRO_PASS_REASONS.includes(body.reason) ? body.reason : null;
+  db.prepare(`UPDATE intros SET ${mineA ? 'ans_a = ?, reason_a = ?' : 'ans_b = ?, reason_b = ?'} WHERE id = ?`).run(body.answer, reason, i.id);
+  const theirs = mineA ? i.ans_b : i.ans_a;
+  let match = false;
+  if (body.answer === 'yes' && theirs === 'yes' && !getMatch(me.id, otherId)) {
+    const [a, b] = pair(me.id, otherId);
+    db.prepare('INSERT INTO matches (a, b, created_at) VALUES (?, ?, ?)').run(a, b, now());
+    push(otherId, { type: 'match', person: personJSON(me, other), at: now() });
+    match = true;
+  } else if (body.answer === 'no') push(otherId, { type: 'intro' });
+  return { ...bootstrap(getUser(me.id)), match, person: match ? personJSON(other, me) : null };
 });
 
 // 매칭 · 대화
@@ -750,7 +757,10 @@ route('GET', '/api/admin/stats', ({ req }) => {
     matches: count('SELECT COUNT(*) n FROM matches'),
     matchesToday: count('SELECT COUNT(*) n FROM matches WHERE created_at >= ?', today),
     messagesToday: count('SELECT COUNT(*) n FROM messages WHERE at >= ?', today),
-    likes: count("SELECT COUNT(*) n FROM swipes WHERE action = 'like'"),
+    intros: count('SELECT COUNT(*) n FROM intros'),
+    introsToday: count('SELECT COUNT(*) n FROM intros WHERE created_at >= ?', today),
+    introsWaiting: count(`SELECT COUNT(*) n FROM intros WHERE ${OPEN_INTRO_SQL}`, t),
+    introsMatched: count("SELECT COUNT(*) n FROM intros WHERE ans_a = 'yes' AND ans_b = 'yes'"),
     openReports: count("SELECT COUNT(*) n FROM reports WHERE status = 'open'"),
     verified: count('SELECT COUNT(*) n FROM users WHERE banned = 0 AND verified_type IS NOT NULL'),
     gender: group('gender'), status: group('status'), signups,
@@ -777,10 +787,10 @@ route('GET', '/api/admin/users/:id', ({ req, params }) => {
     ...adminUserRow(u),
     interestedIn: u.interested_in, height: u.height, interests: JSON.parse(u.interests), bio: u.bio, prompt: u.prompt || '', details: parseDetails(u),
     photoFiles: JSON.parse(u.photos), orgDomain: u.org_domain, sameOrgOk: u.same_org_ok, verifiedAt: u.verified_at,
-    marketing: !!u.marketing, ads: !!u.ads, nightAds: !!u.night_ads,
+    marketing: !!u.marketing, ads: !!u.ads, nightAds: !!u.night_ads, prefs: parsePrefs(u), introPause: !!u.intro_pause,
     counts: {
-      likesSent: count("SELECT COUNT(*) n FROM swipes WHERE user_id = ? AND action = 'like'", u.id),
-      likesGot: count("SELECT COUNT(*) n FROM swipes WHERE target_id = ? AND action = 'like'", u.id),
+      intros: count('SELECT COUNT(*) n FROM intros WHERE a = ? OR b = ?', u.id, u.id),
+      introsYes: count("SELECT COUNT(*) n FROM intros WHERE (a = ? AND ans_a = 'yes') OR (b = ? AND ans_b = 'yes')", u.id, u.id),
       matches: count('SELECT COUNT(*) n FROM matches WHERE a = ? OR b = ?', u.id, u.id),
       messages: count('SELECT COUNT(*) n FROM messages WHERE sender = ?', u.id),
       blockedBy: count('SELECT COUNT(*) n FROM blocks WHERE target_id = ?', u.id),
@@ -850,6 +860,71 @@ route('POST', '/api/admin/reports/:id', ({ req, params, body }) => {
     });
   } else db.prepare("UPDATE reports SET status = 'dismissed', handled_at = ? WHERE id = ?").run(now(), r.id);
   return { ok: true };
+});
+/* ---------------- 운영자: 소개(매칭) ---------------- */
+const adminIntroRow = u => ({ ...adminUserRow(u), interestedIn: u.interested_in, prefs: parsePrefs(u), interests: JSON.parse(u.interests), details: parseDetails(u), bio: u.bio });
+// 소개를 기다리는 사람: 이용 중, 쉬기 아님, 답을 기다리는 소개가 없음. 오래 기다린 사람부터
+route('GET', '/api/admin/match/queue', ({ req }) => {
+  needAdmin(req, 'view', 'match.queue');
+  const t = now(), busy = new Set();
+  for (const r of db.prepare(`SELECT a, b FROM intros WHERE ${OPEN_INTRO_SQL}`).all(t)) { busy.add(r.a); busy.add(r.b); }
+  const rows = db.prepare(`SELECT u.*, (SELECT MAX(created_at) FROM intros i WHERE i.a = u.id OR i.b = u.id) last_intro,
+    (SELECT COUNT(*) FROM intros i WHERE i.a = u.id OR i.b = u.id) intro_n FROM users u WHERE u.banned = 0`).all();
+  const queue = rows.filter(u => !u.intro_pause && !busy.has(u.id))
+    .map(u => ({ ...adminIntroRow(u), waitingSince: u.last_intro || u.created_at, introN: u.intro_n }))
+    .sort((x, y) => x.waitingSince - y.waitingSince);
+  const gender = queue.reduce((o, u) => ((o[u.gender] = (o[u.gender] || 0) + 1), o), {});
+  return { queue, gender, open: busy.size / 2 | 0, paused: rows.filter(u => u.intro_pause).length };
+});
+// 한 사람에게 어울리는 후보: 서로 원하는 성별·나이, 차단·이전 소개·매칭 없음, 같은 소속은 둘 다 괜찮을 때만
+route('GET', '/api/admin/match/candidates/:id', ({ req, params }) => {
+  needAdmin(req, 'view', 'match.candidates', params.id);
+  const me = getUser(params.id);
+  if (!me) throw new HttpError(404, '회원을 찾을 수 없어요.');
+  const t = now(), busy = new Set();
+  for (const r of db.prepare(`SELECT a, b FROM intros WHERE ${OPEN_INTRO_SQL}`).all(t)) { busy.add(r.a); busy.add(r.b); }
+  const mp = parsePrefs(me), mAge = calcAge(me.birth), list = [];
+  for (const u of db.prepare(`SELECT * FROM users u WHERE u.id != ? AND u.banned = 0
+      AND NOT EXISTS (SELECT 1 FROM blocks k WHERE (k.user_id = ? AND k.target_id = u.id) OR (k.user_id = u.id AND k.target_id = ?))
+      AND NOT EXISTS (SELECT 1 FROM intros i WHERE (i.a = ? AND i.b = u.id) OR (i.b = ? AND i.a = u.id))
+      AND NOT EXISTS (SELECT 1 FROM matches m WHERE (m.a = ? AND m.b = u.id) OR (m.b = ? AND m.a = u.id))`).all(me.id, me.id, me.id, me.id, me.id, me.id, me.id)) {
+    if (!prefOk(me, u)) continue;
+    if (me.org_domain && u.org_domain === me.org_domain && !(me.same_org_ok === 1 && u.same_org_ok === 1)) continue;
+    const up = parsePrefs(u), uAge = calcAge(u.birth);
+    if (uAge < mp.ageMin || uAge > mp.ageMax || mAge < up.ageMin || mAge > up.ageMax) continue;
+    const m = SHARED.introMatch(shape(me), shape(u));
+    const km = distKm(me.region, u.region);
+    if (km != null && km > Math.min(mp.maxDist, up.maxDist) && Math.min(mp.maxDist, up.maxDist) < 500) m.warn.push('원하는 거리보다 멀어요');
+    list.push({ ...adminIntroRow(u), score: m.score, good: m.good, warn: m.warn, busy: busy.has(u.id) || !!u.intro_pause, paused: !!u.intro_pause,
+      note: SHARED.suggestIntroNote(shape(me), shape(u)) });
+  }
+  list.sort((x, y) => x.busy - y.busy || y.score - x.score);
+  return { person: { ...adminIntroRow(me), busy: busy.has(me.id) }, candidates: list.slice(0, 30) };
+});
+route('POST', '/api/admin/intros', ({ req, body }) => {
+  const admin = needAdmin(req, 'act');
+  const x = getUser(str(body.a, 40)), y = getUser(str(body.b, 40));
+  if (!x || !y || x.id === y.id) throw new HttpError(404, '회원을 찾을 수 없어요.');
+  if (!prefOk(x, y)) throw bad('서로 원하는 상대의 성별이 맞지 않아요.');
+  if (blockedEither(x.id, y.id) || getMatch(x.id, y.id)) throw bad('이미 매칭됐거나 차단한 사이예요.');
+  if (db.prepare('SELECT 1 FROM intros WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)').get(x.id, y.id, y.id, x.id)) throw bad('이미 서로 소개한 적이 있어요.');
+  if (openIntroOf(x.id) || openIntroOf(y.id)) throw new HttpError(409, '둘 중 한 명이 이미 답을 기다리는 소개가 있어요.');
+  const note = str(body.note, 200);
+  if (note.length < 5) throw bad('운영자 한마디를 5자 이상 써 주세요.');
+  const id = 'i_' + rid(9), t = now();
+  db.prepare('INSERT INTO intros (id, a, b, note, created_at, expires_at, admin_id) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, x.id, y.id, note, t, t + SHARED.INTRO_DAYS * DAY, admin.id);
+  adminLog(req, admin.id, 'intros.create', `${x.id} ↔ ${y.id}`);
+  push(x.id, { type: 'intro' }); push(y.id, { type: 'intro' });
+  return { id };
+});
+route('GET', '/api/admin/intros', ({ req }) => {
+  needAdmin(req, 'view', 'intros.list');
+  const nick = id => (db.prepare('SELECT nickname FROM users WHERE id = ?').get(id) || {}).nickname || '(탈퇴)';
+  const t = now();
+  return db.prepare('SELECT i.*, ad.username admin FROM intros i LEFT JOIN admins ad ON ad.id = i.admin_id ORDER BY i.created_at DESC LIMIT 200').all().map(i => ({
+    id: i.id, a: i.a, b: i.b, aName: nick(i.a), bName: nick(i.b), note: i.note, ansA: i.ans_a, ansB: i.ans_b, reasonA: i.reason_a, reasonB: i.reason_b,
+    at: i.created_at, expiresAt: i.expires_at, status: introStatus(i, t), admin: i.admin,
+  }));
 });
 route('GET', '/api/admin/logs', ({ req }) => {
   needAdmin(req, 'logs');

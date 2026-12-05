@@ -28,6 +28,8 @@ function open(dataDir) {
       bio TEXT NOT NULL,
       prompt TEXT,
       details TEXT NOT NULL DEFAULT '{}', -- 성격·MBTI·체형·몸무게(공개 여부)·음주·흡연 (모두 선택)
+      prefs TEXT NOT NULL DEFAULT '{}',   -- 원하는 상대: 나이 범위·거리 (운영자가 소개할 때 참고)
+      intro_pause INTEGER NOT NULL DEFAULT 0, -- 1 이면 소개 잠시 쉬기
       photos TEXT NOT NULL DEFAULT '[]',-- JSON 배열(파일 이름)
       verified_type TEXT,               -- student / worker
       org_domain TEXT,                  -- 인증한 메일 도메인 (화면에 공개하지 않음)
@@ -76,13 +78,19 @@ function open(dataDir) {
       verified INTEGER NOT NULL DEFAULT 0,
       expires_at INTEGER NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS swipes (
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      target_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      action TEXT NOT NULL,
-      at INTEGER NOT NULL,
-      PRIMARY KEY (user_id, target_id)
+    CREATE TABLE IF NOT EXISTS intros (       -- 운영자가 보낸 소개. 둘 다 '만나 볼게요'면 매칭돼요
+      id TEXT PRIMARY KEY,
+      a TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      b TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      note TEXT NOT NULL,                -- 운영자 한마디 (두 사람 모두에게 보여요)
+      ans_a TEXT, ans_b TEXT,            -- 'yes' / 'no' / 아직 답 없음(NULL)
+      reason_a TEXT, reason_b TEXT,      -- 넘긴 이유 (상대에게는 보이지 않음)
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      admin_id TEXT
     );
+    CREATE INDEX IF NOT EXISTS intros_a ON intros(a);
+    CREATE INDEX IF NOT EXISTS intros_b ON intros(b);
     CREATE TABLE IF NOT EXISTS matches (
       a TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       b TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -158,7 +166,11 @@ function open(dataDir) {
     );
   `);
   // 예전 DB 에 새 칸 추가
-  if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'details')) db.exec("ALTER TABLE users ADD COLUMN details TEXT NOT NULL DEFAULT '{}'");
+  const ucols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
+  if (!ucols.includes('details')) db.exec("ALTER TABLE users ADD COLUMN details TEXT NOT NULL DEFAULT '{}'");
+  if (!ucols.includes('prefs')) db.exec("ALTER TABLE users ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}'");
+  if (!ucols.includes('intro_pause')) db.exec('ALTER TABLE users ADD COLUMN intro_pause INTEGER NOT NULL DEFAULT 0');
+  db.exec('DROP TABLE IF EXISTS swipes'); // 스와이프 방식은 운영자 소개 방식으로 바뀌었어요
   const cols = db.prepare('PRAGMA table_info(admin_logs)').all().map(c => c.name);
   if (!cols.includes('admin_id')) db.exec('ALTER TABLE admin_logs ADD COLUMN admin_id TEXT');
   return db;
