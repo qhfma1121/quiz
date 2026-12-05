@@ -1,4 +1,4 @@
-# 설렘 — 소개팅 앱·웹사이트
+# 첫눈 — 소개팅 앱·웹사이트
 
 천천히, 진심으로. 관심사가 통하는 사람을 안전하게 만나는 소개팅 서비스입니다.
 
@@ -44,8 +44,8 @@ npm test           # API 테스트 (가입·매칭·채팅·신고·탈퇴)
 4. **HTTPS 뒤에서 실행**: Nginx·클라우드 로드밸런서 뒤에서 실행하고 `TRUST_PROXY=1`을 켜요.
 5. **Docker로 실행**
    ```bash
-   docker build -t seollem .
-   docker run -p 8080:8080 --env-file server/.env -v seollem-data:/data seollem
+   docker build -t cheotnun .
+   docker run -p 8080:8080 --env-file server/.env -v cheotnun-data:/data cheotnun
    ```
 6. **백업**: `DATA_DIR`(DB와 사진)을 정기적으로 백업해요.
 7. **신고 처리**: `ADMIN_TOKEN`을 정하고 아래처럼 처리해요. (관리자 화면은 다음 단계예요)

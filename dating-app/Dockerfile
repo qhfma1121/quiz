@@ -1,4 +1,4 @@
-# 설렘 서버 이미지: docker build -t seollem . && docker run -p 8080:8080 --env-file server/.env -v seollem-data:/data seollem
+# 첫눈 서버 이미지: docker build -t cheotnun . && docker run -p 8080:8080 --env-file server/.env -v cheotnun-data:/data cheotnun
 FROM node:22-alpine
 WORKDIR /app
 COPY server/package.json server/

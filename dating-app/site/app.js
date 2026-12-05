@@ -1,12 +1,12 @@
 'use strict';
 /*
- * 설렘 — 소개팅 웹앱
+ * 첫눈 — 소개팅 웹앱
  * - 서버(server/server.js)로 열면 '서버 모드': 실제 가입·본인인증·매칭·채팅
  * - 파일로 바로 열면 '체험판': 예시 프로필로 동작하고 모든 데이터는 이 브라우저에만 저장
  */
 
-const STORE_KEY = 'seollem:v1';          // 체험판 저장소
-const SERVER_KEY = 'seollem:server:v1';  // 서버 모드에서 이 기기에만 두는 설정(테마·필터·가입 중 입력값)
+const STORE_KEY = 'cheotnun:v1';          // 체험판 저장소
+const SERVER_KEY = 'cheotnun:server:v1';  // 서버 모드에서 이 기기에만 두는 설정(테마·필터·가입 중 입력값)
 const MIN_AGE = 19;
 const $app = document.getElementById('app');
 
@@ -122,7 +122,7 @@ const P = {
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
   compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2 6-6 2 2-6z"/>',
 };
-const LOGO = `설렘<span class="logo-mark" aria-hidden="true">${svg(P.heart, 18, 'fill="currentColor" stroke="none"')}</span>`;
+const LOGO = `첫눈<span class="logo-mark" aria-hidden="true">${svg(P.heart, 18, 'fill="currentColor" stroke="none"')}</span>`;
 const emptyIcon = name => `<div class="empty-ic" aria-hidden="true">${svg(P[name], 28)}</div>`;
 const ICON = {
   sliders: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
@@ -461,7 +461,7 @@ window.addEventListener('storage', e => {
   if (!location.hash.startsWith('#/chat/') && !location.hash.startsWith('#/edit') && !location.hash.startsWith('#/signup')) route();
 });
 
-function setTitle(t) { document.title = t ? `${t} · 설렘` : '설렘 — 천천히, 진심으로'; }
+function setTitle(t) { document.title = t ? `${t} · 첫눈` : '첫눈 — 천천히, 진심으로'; }
 
 /* ---------------- 공통 레이아웃 ---------------- */
 function unreadTotal() {
@@ -484,7 +484,7 @@ function shell({ title, right = '', body, active, back }) {
   $app.innerHTML = `<div class="app">
     <header class="topbar">
       ${back ? `<button class="icon-btn" type="button" data-back aria-label="뒤로 가기">${svg(P.back, 24)}</button>` : ''}
-      ${title ? `<h1>${title}</h1>` : `<a class="logo" href="#/" aria-label="설렘 홈">${LOGO}</a>`}
+      ${title ? `<h1>${title}</h1>` : `<a class="logo" href="#/" aria-label="첫눈 홈">${LOGO}</a>`}
       ${right}
     </header>
     <main class="content ${active ? '' : 'no-nav'}" id="main">${body}</main>
@@ -560,7 +560,7 @@ function renderLanding() {
           <details><summary>불쾌한 메시지를 받았어요.</summary><p>대화창 오른쪽 위 메뉴(⋯)에서 신고하면 그 사람은 자동으로 차단돼요. 운영팀이 내용을 확인해 조치해요.</p></details>
           <details><summary>회사나 학교 이름이 공개되나요?</summary><p>아니요. 인증할 때만 메일을 확인하고, 다른 사람에게는 '대학생 인증', '직장인 인증' 배지와 직종(전공 계열)만 보여요. 메일 주소도 인증 후에 지워요.</p></details>
           <details><summary>인증을 꼭 해야 하나요?</summary><p>아니요, 선택이에요. 다만 인증하면 '인증된 사람만 보기'를 켠 분에게도 보이고, 같은 회사·학교 사람을 만날지 피할지 고를 수 있어요. 프리랜서·자영업·취업 준비 중인 분은 정식 버전에서 다른 방법으로 인증할 수 있어요.</p></details>
-          <details><summary>내 정보는 어디에 저장되나요?</summary><p>${SERVER ? '프로필과 대화는 암호화된 연결로 설렘 서버에 저장돼요. 휴대폰 번호와 이름은 저장하지 않고, 탈퇴하면 바로 지워져요. 자세한 내용은 개인정보 처리방침을 확인해 주세요.' : '지금 체험판은 입력한 모든 정보가 이 기기의 브라우저에만 저장되고 어디에도 전송되지 않아요. 설정에서 언제든 모두 지울 수 있어요.'}</p></details>
+          <details><summary>내 정보는 어디에 저장되나요?</summary><p>${SERVER ? '프로필과 대화는 암호화된 연결로 첫눈 서버에 저장돼요. 휴대폰 번호와 이름은 저장하지 않고, 탈퇴하면 바로 지워져요. 자세한 내용은 개인정보 처리방침을 확인해 주세요.' : '지금 체험판은 입력한 모든 정보가 이 기기의 브라우저에만 저장되고 어디에도 전송되지 않아요. 설정에서 언제든 모두 지울 수 있어요.'}</p></details>
           <details><summary>왜 휴대폰 본인인증을 하나요?</summary><p>만 19세 이상인지 확인하고, 한 사람이 여러 계정을 만들거나 이용이 제한된 사람이 다시 가입하는 것을 막기 위해서예요. 이름과 휴대폰 번호는 저장하지 않고 생년월일과 성별만 받아요.</p></details>
         </div>
       </section>
@@ -572,7 +572,7 @@ function renderLanding() {
       </section>
     </main>
     <footer class="footer">
-      <span>© 2026 ${esc(legalInfo().company || '설렘')}${SERVER ? '' : ' (체험판)'}</span>
+      <span>© 2026 ${esc(legalInfo().company || '첫눈')}${SERVER ? '' : ' (체험판)'}</span>
       <span><a href="#/terms">이용약관</a> · <a href="#/privacy"><strong>개인정보 처리방침</strong></a></span>
       ${legalInfo().company ? `<span class="biz">${esc(legalInfo().company)}${legalInfo().ceo ? ' · 대표 ' + esc(legalInfo().ceo) : ''}${legalInfo().bizNo ? ' · 사업자등록번호 ' + esc(legalInfo().bizNo) : ''}${legalInfo().address ? ' · ' + esc(legalInfo().address) : ''}${legalInfo().email ? ' · ' + esc(legalInfo().email) : ''}</span>` : ''}
       <p class="youth"><span class="age19" aria-hidden="true">19</span>${YOUTH_NOTICE}</p>

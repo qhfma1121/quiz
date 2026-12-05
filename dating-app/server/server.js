@@ -1,6 +1,6 @@
 'use strict';
 /*
- * 설렘 서버 — 회원가입(휴대폰 본인인증), 학교·회사 메일 인증, 추천·매칭, 실시간 채팅, 신고·차단.
+ * 첫눈 서버 — 회원가입(휴대폰 본인인증), 학교·회사 메일 인증, 추천·매칭, 실시간 채팅, 신고·차단.
  * 외부 패키지 없이 Node.js 22 이상에서 돌아가요. (메일 발송만 nodemailer가 있으면 SMTP로 보내요)
  *
  *   node server/server.js            → http://localhost:8080
@@ -648,7 +648,7 @@ const server = http.createServer(async (req, res) => {
 
 if (require.main === module) {
   server.listen(PORT, () => {
-    console.log(`설렘 서버가 켜졌어요 → http://localhost:${PORT}`);
+    console.log(`첫눈 서버가 켜졌어요 → http://localhost:${PORT}`);
     console.log(`  본인인증: ${ALLOW_DEV_IDENTITY ? '개발용(실제 인증 아님)' : 'PortOne'} · 메일: ${mailer.configured(env) ? 'SMTP' : '개발용(화면에 인증번호 표시)'} · 데이터: ${DATA_DIR}`);
   });
 }

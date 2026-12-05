@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'seollem-'));
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cheotnun-'));
 process.env.NODE_ENV = 'test';
 process.env.ADMIN_TOKEN = 'admin-token-for-tests-123456';
 const { server } = require('../server');

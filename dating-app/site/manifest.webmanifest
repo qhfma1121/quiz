@@ -1,6 +1,6 @@
 {
-  "name": "설렘 — 소개팅",
-  "short_name": "설렘",
+  "name": "첫눈 — 소개팅",
+  "short_name": "첫눈",
   "start_url": "./#/discover",
   "scope": "./",
   "display": "standalone",

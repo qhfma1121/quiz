@@ -6,7 +6,7 @@ const { DatabaseSync } = require('node:sqlite');
 
 function open(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true });
-  const db = new DatabaseSync(path.join(dataDir, 'seollem.db'));
+  const db = new DatabaseSync(path.join(dataDir, 'cheotnun.db'));
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;

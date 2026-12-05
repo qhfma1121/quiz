@@ -1,8 +1,8 @@
 {
-  "name": "seollem-server",
+  "name": "cheotnun-server",
   "private": true,
   "version": "0.1.0",
-  "description": "설렘 소개팅 서비스 서버",
+  "description": "첫눈 소개팅 서비스 서버",
   "main": "server.js",
   "engines": { "node": ">=22.13" },
   "scripts": {
