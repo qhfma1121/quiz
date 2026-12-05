@@ -1,0 +1,11 @@
+{
+  "name": "설렘 — 소개팅",
+  "short_name": "설렘",
+  "start_url": "./#/discover",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fff8f8",
+  "theme_color": "#e8456b",
+  "lang": "ko",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
