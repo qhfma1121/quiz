@@ -153,7 +153,9 @@ const PROFILE_META = {
   m7: ['other', '미디어·엔터', false], m8: ['other', '스포츠·레저', false], m9: ['student', '공학', true, 'hankook.ac.kr'],
   m10: ['student', '예체능', false],
 };
+// 같은 회사·학교 사람을 만나도 괜찮다고 했는지 (적혀 있지 않으면 괜찮다고 본 것)
+const SAME_ORG_OK = { p9: false, m1: false };
 PROFILES.forEach(p => {
   const [status, field, verified, orgDomain] = PROFILE_META[p.id];
-  Object.assign(p, { status, field, verified, orgDomain: orgDomain || null });
+  Object.assign(p, { status, field, verified, orgDomain: orgDomain || null, sameOrgOk: SAME_ORG_OK[p.id] !== false });
 });

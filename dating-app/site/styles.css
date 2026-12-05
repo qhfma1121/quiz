@@ -421,3 +421,5 @@ select.small { min-height: 40px; width: auto; padding: 6px 10px; }
 .switch input:disabled { cursor: not-allowed; }
 .switch input:disabled + span { opacity: .4; }
 .notice strong { color: var(--text); }
+
+.linkish { background: none; border: 0; padding: 0; color: var(--primary); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }

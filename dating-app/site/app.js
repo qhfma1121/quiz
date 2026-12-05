@@ -29,7 +29,7 @@ function load() {
     s.filters = Object.assign(defaultState().filters, s.filters);
     // 신분 기능이 생기기 전에 가입한 사람
     if (s.user && !s.user.status) Object.assign(s.user, { status: 'worker', field: '기타', verified: null, avoidKnown: true });
-    if (s.draft && !('status' in s.draft)) Object.assign(s.draft, { status: '', field: '', verified: null, avoidKnown: true });
+    if (s.draft && !('status' in s.draft)) Object.assign(s.draft, { status: '', field: '', verified: null, avoidKnown: null });
     return s;
   } catch { return null; }
 }
@@ -285,7 +285,7 @@ function renderLanding() {
         <h2>대학생도, 직장인도 믿고 만나요</h2>
         <div class="grid-3">
           <div class="feature"><div class="ic" aria-hidden="true">🎓</div><h3>학교·회사 메일 인증</h3><p>학교·회사 메일로 인증하면 ✓ 배지가 붙어요. '인증된 사람만 보기'로 골라 볼 수도 있어요.</p></div>
-          <div class="feature"><div class="ic" aria-hidden="true">🙈</div><h3>아는 사람은 안 보이게</h3><p>같은 회사·학교 사람과는 서로 추천되지 않게 할 수 있어요. 동료와 마주칠 걱정 없어요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">🙈</div><h3>같은 회사·학교는 내가 정해요</h3><p>같은 회사·학교 사람을 만나도 괜찮은지 직접 골라요. 둘 중 한 명이라도 원하지 않으면 서로 보이지 않아요.</p></div>
           <div class="feature"><div class="ic" aria-hidden="true">🔒</div><h3>소속은 비공개</h3><p>회사·학교 이름은 공개하지 않아요. 대학생·직장인 여부와 직종(전공 계열)만 보여요.</p></div>
         </div>
       </section>
@@ -307,7 +307,7 @@ function renderLanding() {
           <details><summary>실수로 패스했어요.</summary><p>둘러보기 화면의 '되돌리기' 버튼으로 바로 직전에 패스한 사람을 다시 볼 수 있어요.</p></details>
           <details><summary>불쾌한 메시지를 받았어요.</summary><p>대화창 오른쪽 위 메뉴(⋯)에서 신고하면 그 사람은 자동으로 차단돼요. 운영팀이 내용을 확인해 조치해요.</p></details>
           <details><summary>회사나 학교 이름이 공개되나요?</summary><p>아니요. 인증할 때만 메일을 확인하고, 다른 사람에게는 '대학생 인증', '직장인 인증' 배지와 직종(전공 계열)만 보여요. 메일 주소도 인증 후에 지워요.</p></details>
-          <details><summary>인증을 꼭 해야 하나요?</summary><p>아니요, 선택이에요. 다만 인증하면 '인증된 사람만 보기'를 켠 분에게도 보이고, 같은 회사·학교 사람을 피하는 기능을 쓸 수 있어요. 프리랜서·자영업·취업 준비 중인 분은 정식 버전에서 다른 방법으로 인증할 수 있어요.</p></details>
+          <details><summary>인증을 꼭 해야 하나요?</summary><p>아니요, 선택이에요. 다만 인증하면 '인증된 사람만 보기'를 켠 분에게도 보이고, 같은 회사·학교 사람을 만날지 피할지 고를 수 있어요. 프리랜서·자영업·취업 준비 중인 분은 정식 버전에서 다른 방법으로 인증할 수 있어요.</p></details>
           <details><summary>내 정보는 어디에 저장되나요?</summary><p>지금 체험판은 입력한 모든 정보가 이 기기의 브라우저에만 저장되고 어디에도 전송되지 않아요. 설정에서 언제든 모두 지울 수 있어요.</p></details>
         </div>
       </section>
@@ -355,7 +355,7 @@ function renderNotFound() {
 const STEPS = ['agree', 'basic', 'more', 'verify', 'interests', 'intro'];
 let obStep = 0;
 function draft() {
-  if (!state.draft) state.draft = { agree: {}, nickname: '', birth: '', gender: '', interestedIn: '', region: '', status: '', field: '', job: '', height: '', verified: null, avoidKnown: true, interests: [], bio: '', photos: [] };
+  if (!state.draft) state.draft = { agree: {}, nickname: '', birth: '', gender: '', interestedIn: '', region: '', status: '', field: '', job: '', height: '', verified: null, avoidKnown: null, interests: [], bio: '', photos: [] };
   return state.draft;
 }
 function stepError(step, d) {
@@ -375,6 +375,8 @@ function stepError(step, d) {
       if (!d.interestedIn) return '만나고 싶은 상대를 선택해 주세요.';
       return '';
     }
+    case 'verify':
+      return d.verified && d.avoidKnown == null ? `같은 ${d.status === 'student' ? '학교' : '회사'} 사람을 만나도 괜찮은지 골라 주세요.` : '';
     case 'more':
       if (!d.status) return '지금 무엇을 하고 있는지 골라 주세요.';
       if (!d.field) return `${josa(fieldLabel(d.status), '을/를')} 선택해 주세요.`;
@@ -433,11 +435,11 @@ function renderSignup() {
       ? `<h2>인증은 나중에 해도 돼요</h2><p class="lead">인증하지 않아도 모든 기능을 쓸 수 있어요.</p><div class="card-box">${verifyBox(null, 'other')}</div>`
       : `<h2>${kind} 메일로<br>인증해 보세요 <span class="opt" style="font-size:16px">(선택)</span></h2>
         <p class="lead">인증하면 프로필에 <strong style="color:var(--text)">✓ ${verifiedLabel(d.status)}</strong> 배지가 붙어요.</p>
-        <div class="card-box">${verifyBox(d.verified, d.status)}${d.verified ? `<div style="margin-top:6px">${avoidRow('avoid', d)}</div>` : ''}</div>
+        <div class="card-box">${verifyBox(d.verified, d.status)}${d.verified ? sameOrgQ(d, kind) : ''}</div>
         <ul class="why">
           <li><strong>믿을 수 있어요</strong> — 인증한 사람만 보고 싶어 하는 분에게도 보여요.</li>
           <li><strong>소속은 비공개</strong> — ${kind} 이름은 공개되지 않고 ${fieldLabel(d.status)}만 보여요.</li>
-          <li><strong>아는 사람은 피해서</strong> — 같은 ${kind} 사람과는 서로 안 보이게 할 수 있어요.</li>
+          <li><strong>같은 ${kind} 사람은 내가 정해요</strong> — 만나도 괜찮은지 직접 고르고, 나중에 필터에서 바꿀 수 있어요.</li>
         </ul>`;
   } else if (step === 'interests') {
     body = `<h2>무엇을 좋아하세요?</h2><p class="lead">3~10개를 골라 주세요. 겹치는 관심사가 많은 사람을 먼저 보여 드려요.</p>
@@ -559,9 +561,11 @@ function bindSignup(step, d) {
     h.oninput = () => { d.height = h.value; refresh(); };
   } else if (step === 'verify') {
     const b = $app.querySelector('#do-verify');
-    if (b) b.onclick = () => openVerifySheet(d.status, v => { d.verified = v; d.avoidKnown = true; save(); renderSignup(); });
-    const av = $app.querySelector('#avoid');
-    if (av) av.onchange = () => { d.avoidKnown = av.checked; save(); };
+    if (b) b.onclick = () => openVerifySheet(d.status, v => {
+      d.verified = v; d.avoidKnown = null; save(); renderSignup();
+      const q = $app.querySelector('#so-yes'); q && q.focus();
+    });
+    $app.querySelectorAll('input[name=so]').forEach(r => r.onchange = () => { d.avoidKnown = r.value === 'no'; save(); refresh(); });
   } else if (step === 'interests') {
     const count = $app.querySelector('#chip-count');
     $app.querySelectorAll('.chip').forEach(c => c.onclick = () => {
@@ -583,7 +587,7 @@ function finishSignup() {
   const d = state.draft;
   state.user = {
     name: d.nickname.trim(), birth: d.birth, age: calcAge(d.birth), gender: d.gender, interestedIn: d.interestedIn,
-    region: d.region, status: d.status, field: d.field, verified: d.verified, avoidKnown: d.avoidKnown,
+    region: d.region, status: d.status, field: d.field, verified: d.verified, avoidKnown: d.avoidKnown !== false,
     job: d.job.trim(), height: d.height ? +d.height : null, interests: d.interests,
     bio: d.bio.trim(), photos: d.photos, marketing: !!d.agree.marketing, joinedAt: Date.now(),
   };
@@ -620,7 +624,7 @@ function openVerifySheet(status, onDone) {
   const step1 = () => {
     box.innerHTML = `<p class="sub" style="margin-top:-4px">입력한 메일로 인증번호를 보내요. 인증이 끝나면 메일 주소는 지우고 '인증됨' 표시와 도메인만 남겨요. ${kind} 이름은 다른 사람에게 보이지 않아요.</p>
       <div class="field"><label for="vf-email">${kind} 메일</label><input class="input" id="vf-email" type="email" inputmode="email" autocomplete="email" placeholder="${status === 'student' ? 'name@school.ac.kr' : 'name@company.co.kr'}"><div class="error" id="vf-err" role="alert"></div></div>
-      <p class="notice">체험판 안내: 예시 회사 <strong>hanbit-tech.co.kr</strong>나 예시 학교 <strong>hankook.ac.kr</strong> 메일로 인증하면 '같은 회사·학교 사람 안 보이기'가 어떻게 동작하는지 볼 수 있어요.</p>
+      <p class="notice">체험판 안내: 예시 회사 <strong>hanbit-tech.co.kr</strong>나 예시 학교 <strong>hankook.ac.kr</strong> 메일로 인증하면 '같은 회사·학교 사람' 설정이 어떻게 동작하는지 볼 수 있어요.</p>
       <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="vf-cancel">취소</button><button class="btn btn-primary" type="button" id="vf-send">인증번호 받기</button></div>`;
     const em = box.querySelector('#vf-email'), err = box.querySelector('#vf-err');
     em.focus();
@@ -664,10 +668,26 @@ function openVerifySheet(status, onDone) {
   };
   step1();
 }
-function avoidRow(id, u) {
-  return `<div class="row-item"><div><label for="${id}">같은 회사·학교 사람은 서로 안 보이기</label>
-    <div class="sub">${u.verified ? `${esc(u.verified.domain)} 메일로 인증한 사람과는 서로 추천되지 않아요` : '학교·회사 메일로 인증하면 쓸 수 있어요'}</div></div>
-    <span class="switch"><input type="checkbox" role="switch" id="${id}" ${u.verified && u.avoidKnown ? 'checked' : ''} ${u.verified ? '' : 'disabled'}><span></span></span></div>`;
+const orgKind = u => (u.status === 'student' ? '학교' : '회사');
+// 가입할 때 묻는 질문: 같은 학교·회사 사람을 만나도 괜찮은지
+function sameOrgQ(d, kind) {
+  return `<div class="field" role="radiogroup" aria-labelledby="lb-so" style="margin:14px 0 0">
+    <span class="label" id="lb-so">같은 ${kind} 사람을 만나도 괜찮으세요?</span>
+    <div class="seg"><input type="radio" name="so" id="so-yes" value="yes" ${d.avoidKnown === false ? 'checked' : ''}><label for="so-yes">괜찮아요</label>
+    <input type="radio" name="so" id="so-no" value="no" ${d.avoidKnown === true ? 'checked' : ''}><label for="so-no">피하고 싶어요</label></div>
+    <div class="hint">괜찮다고 해도 상대가 피하고 싶어 하면 서로 보이지 않아요. 나중에 필터에서 언제든 바꿀 수 있어요.</div></div>`;
+}
+// 프로필에서 나중에 인증했을 때 묻기
+function askSameOrg(u) {
+  const kind = orgKind(u);
+  return confirmDialog({ title: `같은 ${kind} 사람을 만나도 괜찮으세요?`, body: `괜찮다고 하면 같은 ${kind} 사람 중 서로 괜찮다고 한 사람만 추천돼요. ${kind} 이름은 공개되지 않고, 나중에 필터에서 바꿀 수 있어요.`, ok: '괜찮아요', cancel: '피하고 싶어요' })
+    .then(ok => { u.avoidKnown = !ok; save(); return ok; });
+}
+function sameOrgRow(id, u) {
+  const kind = u.verified ? orgKind(u) : '학교·회사';
+  return `<div class="row-item"><div><label for="${id}">같은 ${kind} 사람도 만나기</label>
+    <div class="sub">${u.verified ? `서로 괜찮다고 한 사람만 추천돼요` : '학교·회사 메일로 인증하면 쓸 수 있어요'}</div></div>
+    <span class="switch"><input type="checkbox" role="switch" id="${id}" ${u.verified && !u.avoidKnown ? 'checked' : ''} ${u.verified ? '' : 'disabled'}><span></span></span></div>`;
 }
 
 /* ================= 둘러보기 ================= */
@@ -681,11 +701,14 @@ function candidates({ ignoreOrg = false } = {}) {
     (ignoreOrg || !isSameOrg(p))
   ).sort((a, b) => sharedInterests(b).length - sharedInterests(a).length || a.dist - b.dist);
 }
-// 같은 회사·학교 사람 숨기기 (양쪽 모두 인증했을 때만 알 수 있어요)
-function isSameOrg(p) {
+// 같은 회사·학교 사람: 둘 다 '괜찮아요'라고 했을 때만 서로 보여요
+function sameOrg(p) {
   const u = state.user;
-  return !!(u.verified && u.avoidKnown && p.orgDomain && p.orgDomain === u.verified.domain);
+  return !!(u.verified && p.orgDomain && p.orgDomain === u.verified.domain);
 }
+function isSameOrg(p) { return sameOrg(p) && (state.user.avoidKnown || !p.sameOrgOk); }
+// 내 설정 때문에 숨겨진 사람 (내가 바꾸면 보이게 되는 사람)
+function hiddenByMe(p) { return sameOrg(p) && state.user.avoidKnown && p.sameOrgOk; }
 function filterSummary() {
   const f = state.filters, parts = [];
   if (f.status !== 'all') parts.push(STATUS[f.status].l + '만');
@@ -715,16 +738,18 @@ function renderDiscover() {
   const right = `${fs ? `<button class="filter-pill" type="button" id="fpill" aria-label="필터: ${fs}. 눌러서 바꾸기">${esc(fs)}</button>` : ''}<button class="icon-btn" type="button" id="filter-btn" aria-label="필터 설정">${ICON.sliders}</button>`;
   if (!list.length) {
     const passed = Object.values(state.swiped).filter(v => v === 'pass').length;
-    const hiddenOrg = candidates({ ignoreOrg: true }).filter(isSameOrg).length;
+    const hiddenOrg = candidates({ ignoreOrg: true }).filter(hiddenByMe).length;
     shell({ right, active: 'discover', body: `<div class="empty"><div class="big" aria-hidden="true">🌙</div>
       <h2>지금은 소개해 드릴 분이 없어요</h2><p>${fs ? `지금 <strong>${esc(fs)}</strong> 보고 있어요. ` : ''}조건을 넓히거나, 넘겼던 분들을 다시 볼 수 있어요.</p>
-      ${hiddenOrg ? `<p class="sub">같은 학교·회사라서 숨긴 분이 ${hiddenOrg}명 있어요. <a href="#/settings">설정에서 바꾸기</a></p>` : ''}
+      ${hiddenOrg ? `<p class="sub">같은 ${orgKind(state.user)}라서 숨긴 분이 ${hiddenOrg}명 있어요. <button type="button" class="linkish" id="org-widen">필터에서 바꾸기</button></p>` : ''}
       <div class="stack">
         <button class="btn btn-primary" type="button" id="widen">필터 넓히기</button>
         ${passed ? `<button class="btn btn-ghost" type="button" id="replay">넘긴 ${passed}명 다시 보기</button>` : ''}
         <a class="btn btn-ghost" href="#/matches">매칭된 분과 대화하기</a>
       </div></div>` });
     $app.querySelector('#widen').onclick = openFilters;
+    const ow = $app.querySelector('#org-widen');
+    if (ow) ow.onclick = () => openFilters({ focus: '#f-org' });
     const rp = $app.querySelector('#replay');
     if (rp) rp.onclick = () => {
       Object.keys(state.swiped).forEach(id => { if (state.swiped[id] === 'pass') delete state.swiped[id]; });
@@ -835,14 +860,17 @@ function showMatch(p) {
   sheet.querySelector('#m-chat').onclick = () => { closeSheet(); go('chat/' + p.id); };
   sheet.querySelector('#m-later').onclick = closeSheet;
 }
-function openFilters() {
-  const f = { ...state.filters };
+function openFilters({ focus } = {}) {
+  const f = { ...state.filters }, u = state.user;
+  let orgOk = !u.avoidKnown;
   const s = openSheet(`<h2>필터</h2>
     <div class="field" role="radiogroup" aria-labelledby="lb-fs"><span class="label" id="lb-fs">신분</span><div class="seg seg-4">
       ${[['all', '모두'], ['student', '대학생'], ['worker', '직장인'], ['other', '그 외']].map(([v, l]) => `<input type="radio" name="fs" id="fs-${v}" value="${v}" ${f.status === v ? 'checked' : ''}><label for="fs-${v}">${l}</label>`).join('')}
     </div></div>
     <div class="row-item" style="margin:-6px 0 14px"><div><label for="f-ver">인증된 사람만 보기</label><div class="sub">학교·회사 메일로 인증한 사람만 보여요</div></div>
       <span class="switch"><input type="checkbox" role="switch" id="f-ver" ${f.verifiedOnly ? 'checked' : ''}><span></span></span></div>
+    ${u.verified ? `<div class="row-item" style="margin:-6px 0 14px"><div><label for="f-org">같은 ${orgKind(u)} 사람도 보기</label><div class="sub">서로 괜찮다고 한 사람만 보여요</div></div>
+      <span class="switch"><input type="checkbox" role="switch" id="f-org" ${orgOk ? 'checked' : ''}><span></span></span></div>` : ''}
     <div class="field"><span class="label">나이 <span class="range-val" id="age-v">${f.ageMin}~${f.ageMax}세</span></span>
       <div class="range-row"><label class="sr-only" for="a-min">최소 나이</label><input type="range" id="a-min" min="19" max="60" value="${f.ageMin}">
       <label class="sr-only" for="a-max">최대 나이</label><input type="range" id="a-max" min="19" max="60" value="${f.ageMax}"></div>
@@ -862,12 +890,15 @@ function openFilters() {
   s.querySelectorAll('input[name=fs]').forEach(r => r.onchange = () => { f.status = r.value; });
   const ver = s.querySelector('#f-ver');
   ver.onchange = () => { f.verifiedOnly = ver.checked; };
+  const org = s.querySelector('#f-org');
+  if (org) org.onchange = () => { orgOk = org.checked; };
+  if (focus && s.querySelector(focus)) s.querySelector(focus).focus();
   s.querySelector('#f-reset').onclick = () => {
     amin.value = 19; amax.value = 45; dist.value = 100; sync();
     s.querySelector('#fs-all').checked = true; f.status = 'all'; ver.checked = false; f.verifiedOnly = false;
   };
   s.querySelector('#f-apply').onclick = () => {
-    state.filters = f; save(); closeSheet();
+    state.filters = f; u.avoidKnown = !orgOk; save(); closeSheet();
     const n = candidates().length;
     renderDiscover();
     toast(n ? `조건에 맞는 분이 ${n}명 있어요.` : '조건에 맞는 분이 없어요. 범위를 넓혀 보세요.');
@@ -1123,7 +1154,7 @@ function renderProfile() {
       <dl class="kv" style="margin-top:14px"><dt>성별</dt><dd>${genderLabel(u.gender)}</dd>${u.height ? `<dt>키</dt><dd>${u.height}cm</dd>` : ''}<dt>만나고 싶은 상대</dt><dd>${u.interestedIn === 'A' ? '모두' : genderLabel(u.interestedIn)}</dd></dl></div>` });
   $app.querySelector('#to-settings').onclick = () => go('settings');
   const vb = $app.querySelector('#do-verify');
-  if (vb) vb.onclick = () => openVerifySheet(u.status, v => { u.verified = v; u.avoidKnown = true; save(); renderProfile(); });
+  if (vb) vb.onclick = () => openVerifySheet(u.status, v => { u.verified = v; u.avoidKnown = true; save(); renderProfile(); askSameOrg(u).then(renderProfile); });
 }
 function renderEdit() {
   setTitle('프로필 수정');
@@ -1200,8 +1231,8 @@ function renderSettings() {
         <span class="switch"><input type="checkbox" role="switch" id="s-notify" ${st.notify ? 'checked' : ''}><span></span></span></div>
       <div class="row-item"><div><label for="s-mkt">이벤트·혜택 알림</label><div class="sub">선택 사항이에요</div></div>
         <span class="switch"><input type="checkbox" role="switch" id="s-mkt" ${state.user.marketing ? 'checked' : ''}><span></span></span></div></div>
-    <div class="card-box"><h3>아는 사람 피하기</h3>
-      ${avoidRow('s-avoid', state.user)}
+    <div class="card-box"><h3>같은 학교·회사 사람</h3>
+      ${sameOrgRow('s-avoid', state.user)}
       ${state.user.verified || state.user.status === 'other' ? '' : '<a class="btn btn-ghost btn-block" href="#/profile" style="margin-top:8px">인증하러 가기</a>'}</div>
     <div class="card-box"><h3>차단 목록 <span style="color:var(--muted);font-weight:500">${blocked.length}명</span></h3>
       ${blocked.length ? blocked.map(p => `<div class="row-item"><span style="display:flex;gap:10px;align-items:center">${avatar(p, 'av-xs')}${esc(p.name)}</span><button class="btn btn-ghost" style="min-height:38px;padding:0 14px" type="button" data-unblock="${p.id}">차단 해제</button></div>`).join('') : '<p style="margin:0;color:var(--muted);font-size:14px">차단한 사람이 없어요.</p>'}</div>
@@ -1217,8 +1248,9 @@ function renderSettings() {
   q('#s-notify').onchange = ev => { st.notify = ev.target.checked; save(); toast(st.notify ? '알림을 켰어요.' : '알림을 껐어요.'); };
   q('#s-mkt').onchange = ev => { state.user.marketing = ev.target.checked; save(); };
   q('#s-avoid').onchange = ev => {
-    state.user.avoidKnown = ev.target.checked; save();
-    toast(ev.target.checked ? '같은 회사·학교 사람이 서로 보이지 않아요.' : '같은 회사·학교 사람도 추천돼요.');
+    state.user.avoidKnown = !ev.target.checked; save();
+    const k = orgKind(state.user);
+    toast(ev.target.checked ? `같은 ${k} 사람도 추천돼요. (서로 괜찮다고 한 경우만)` : `같은 ${k} 사람은 서로 보이지 않아요.`);
   };
   $app.querySelectorAll('[data-unblock]').forEach(b => b.onclick = () => {
     const id = b.dataset.unblock;
