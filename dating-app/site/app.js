@@ -1197,11 +1197,13 @@ function openFilters({ focus } = {}) {
     ${u.verified ? `<div class="row-item" style="margin:-6px 0 14px"><div><label for="f-org">같은 ${orgKind(u)} 사람도 보기</label><div class="sub">서로 괜찮다고 한 사람만 보여요</div></div>
       <span class="switch"><input type="checkbox" role="switch" id="f-org" ${orgOk ? 'checked' : ''}><span></span></span></div>` : ''}
     <div class="field"><span class="label">나이 <span class="range-val" id="age-v">${f.ageMin}~${f.ageMax}세</span></span>
-      <div class="range-row"><label class="sr-only" for="a-min">최소 나이</label><input type="range" id="a-min" min="19" max="60" value="${f.ageMin}">
-      <label class="sr-only" for="a-max">최대 나이</label><input type="range" id="a-max" min="19" max="60" value="${f.ageMax}"></div>
-      <div class="hint">왼쪽은 최소 나이, 오른쪽은 최대 나이예요.</div></div>
+      <div class="dual" id="age-dual"><div class="dual-track" aria-hidden="true"><i></i></div>
+        <input type="range" id="a-min" min="19" max="60" value="${f.ageMin}" aria-label="최소 나이">
+        <input type="range" id="a-max" min="19" max="60" value="${f.ageMax}" aria-label="최대 나이"></div>
+      <div class="range-scale" aria-hidden="true"><span>19세</span><span>60세</span></div></div>
     <div class="field"><label for="dist">최대 거리 <span class="range-val" id="dist-v">${f.maxDist >= 500 ? '전국' : f.maxDist + 'km'}</span></label>
-      <div class="range-row"><input type="range" id="dist" min="5" max="500" step="5" value="${f.maxDist}"></div></div>
+      <input class="range-1" type="range" id="dist" min="5" max="500" step="5" value="${f.maxDist}">
+      <div class="range-scale" aria-hidden="true"><span>5km</span><span>전국</span></div></div>
     <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="f-reset">초기화</button><button class="btn btn-primary" type="button" id="f-apply">적용하기</button></div>`, { label: '필터' });
   const amin = s.querySelector('#a-min'), amax = s.querySelector('#a-max'), dist = s.querySelector('#dist');
   const sync = src => {
@@ -1210,8 +1212,14 @@ function openFilters({ focus } = {}) {
     f.ageMin = a; f.ageMax = b; f.maxDist = +dist.value;
     s.querySelector('#age-v').textContent = `${a}~${b}세`;
     s.querySelector('#dist-v').textContent = f.maxDist >= 500 ? '전국' : f.maxDist + 'km';
+    const pct = (el, v) => (v - el.min) / (el.max - el.min);
+    dual.style.setProperty('--pa', pct(amin, a)); dual.style.setProperty('--pb', pct(amax, b));
+    dist.style.setProperty('--p', pct(dist, f.maxDist));
   };
+  const dual = s.querySelector('#age-dual');
   amin.oninput = () => sync(amin); amax.oninput = () => sync(amax); dist.oninput = () => sync(dist);
+  bindDual(dual, amin, amax, sync);
+  sync();
   s.querySelectorAll('input[name=fs]').forEach(r => r.onchange = () => { f.status = r.value; });
   const ver = s.querySelector('#f-ver');
   ver.onchange = () => { f.verifiedOnly = ver.checked; };
@@ -1586,6 +1594,34 @@ function renderEdit() {
 }
 
 /* ================= 설정 ================= */
+// 한 줄에 손잡이 두 개: 가까운 손잡이를 끌어요 (키보드로는 각 손잡이에 초점을 두고 화살표)
+function bindDual(box, lo, hi, onChange) {
+  const THUMB = 26;
+  let active = null;
+  const valueAt = x => {
+    const r = box.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (x - r.left - THUMB / 2) / (r.width - THUMB)));
+    return Math.round(+lo.min + ratio * (lo.max - lo.min));
+  };
+  const move = e => {
+    const v = valueAt(e.clientX);
+    if (active === lo) lo.value = Math.min(v, +hi.value); else hi.value = Math.max(v, +lo.value);
+    onChange(active);
+  };
+  box.addEventListener('pointerdown', e => {
+    const v = valueAt(e.clientX), a = +lo.value, b = +hi.value;
+    active = Math.abs(v - a) < Math.abs(v - b) || (a === b && v < a) ? lo : hi;
+    active.focus({ preventScroll: true });
+    box.setPointerCapture(e.pointerId);
+    box.classList.add('dragging');
+    move(e);
+    e.preventDefault();
+  });
+  box.addEventListener('pointermove', e => { if (active) move(e); });
+  const end = () => { active = null; box.classList.remove('dragging'); };
+  box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+}
+
 function renderSettings() {
   setTitle('설정');
   const st = state.settings;
