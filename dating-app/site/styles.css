@@ -626,3 +626,11 @@ h1, h2, h3 { font-weight: 800; letter-spacing: -.03em; }
 .intro-steps b { font-size: 15px; }
 .intro-steps span { color: var(--muted); font-size: 14px; }
 .intro-wait + .intro-steps + .card-box, .intro-steps + .card-box { max-width: 420px; margin-left: auto; margin-right: auto; }
+
+/* 체험판: 가입 없이 둘러보기 */
+.guest-pick { display: grid; gap: 10px; margin-top: 16px; }
+.guest-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin: 0 0 20px; padding: 14px 16px; border: 0; border-radius: 18px; background: var(--primary-soft); color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.guest-bar b { display: block; font-size: 15px; }
+.guest-bar span:first-child { font-size: 13.5px; color: var(--muted); font-weight: 500; }
+.guest-bar b { color: var(--text); }
+.guest-go { flex: none; background: var(--primary); color: var(--on-primary); font-weight: 700; font-size: 14px; padding: 9px 12px; border-radius: 12px; }

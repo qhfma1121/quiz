@@ -515,7 +515,7 @@ function renderLanding() {
           <p>사진만 보고 넘기는 앱이 아니에요. 첫눈 매니저가 프로필을 하나하나 보고 잘 맞을 것 같은 분을 골라 소개해 드려요. 둘 다 '만나 볼게요'를 눌러야 대화가 열려요.</p>
           <div class="hero-cta">
             <a class="btn btn-primary" href="#/${started ? 'intro' : 'signup'}">${started ? '소개 보러 가기' : '무료로 시작하기'}</a>
-            <a class="btn btn-ghost" href="#how">어떻게 만나나요?</a>
+            ${!SERVER && !started ? '<button class="btn btn-ghost" type="button" data-guest>가입 없이 둘러보기</button>' : '<a class="btn btn-ghost" href="#how">어떻게 만나나요?</a>'}
           </div>
           <p class="hero-note"><span class="age19" aria-label="19세 이용불가">19</span>만 19세 이상 · 본인인증 · 학교·회사 인증</p>
         </div>
@@ -574,6 +574,7 @@ function renderLanding() {
         <h2>오늘, 설레는 한 사람</h2>
         <p style="color:var(--muted)">가입은 1분이면 끝나요.</p>
         <a class="btn btn-primary" href="#/${started ? 'intro' : 'signup'}">${started ? '앱 열기' : '시작하기'}</a>
+        ${!SERVER && !started ? '<p style="margin-top:12px"><button class="linkish" type="button" data-guest>가입 없이 둘러보기</button></p>' : ''}
       </section>
     </main>
     <footer class="footer">
@@ -584,7 +585,35 @@ function renderLanding() {
     </footer>
   </div>`;
   // 페이지 안 앵커가 해시 라우터와 부딪히지 않게 처리
-  $app.querySelector('a[href="#how"]').onclick = e => { e.preventDefault(); document.getElementById('how').scrollIntoView({ behavior: 'smooth' }); };
+  $app.querySelectorAll('[data-guest]').forEach(b => { b.onclick = openGuest; });
+  const how = $app.querySelector('a[href="#how"]');
+  if (how) how.onclick = e => { e.preventDefault(); document.getElementById('how').scrollIntoView({ behavior: 'smooth' }); };
+}
+
+// 체험판 전용: 가입 과정 없이 예시 프로필로 바로 들어가요
+function openGuest() {
+  const s = openSheet(`<h2>어떤 분으로 둘러볼까요?</h2>
+    <p style="color:var(--muted);margin-top:-4px">예시 프로필로 바로 들어가요. 체험판이라 모든 정보는 이 기기에만 저장되고, 설정에서 언제든 지울 수 있어요.</p>
+    <div class="guest-pick">
+      <button class="btn btn-primary" type="button" data-g="F">여성으로 둘러보기</button>
+      <button class="btn btn-primary" type="button" data-g="M">남성으로 둘러보기</button>
+    </div>`, { label: '가입 없이 둘러보기' });
+  s.querySelectorAll('[data-g]').forEach(b => { b.onclick = () => { closeSheet(); guestStart(b.dataset.g); }; });
+}
+function guestStart(gender) {
+  const birth = '1997-05-05';
+  state = Object.assign(defaultState(), { settings: state.settings });
+  state.user = {
+    name: gender === 'F' ? '하늘' : '준', birth, age: calcAge(birth), gender, interestedIn: gender === 'F' ? 'M' : 'F',
+    region: '서울 마포구', status: 'worker', field: 'IT·개발', verified: null, avoidKnown: true, job: '서비스 기획자', height: gender === 'F' ? 163 : 177,
+    interests: ['카페투어', '여행', '영화', '맛집', '사진'], details: { ...emptyDetails(), personality: ['다정한', '유쾌한'], drink: '가끔 마셔요', smoke: '비흡연' },
+    bio: '체험용 예시 프로필이에요. 주말엔 카페 투어와 산책을 좋아해요.', photos: [], prefs: { ageMin: 22, ageMax: 36, maxDist: 100 },
+    marketing: false, ads: false, nightAds: false, joinedAt: Date.now(), guest: true,
+  };
+  save();
+  demoSendIntro(); // 첫 소개를 바로 받아 볼 수 있게
+  go('intro');
+  setTimeout(() => toast('가입 없이 둘러보는 중이에요. 매니저 대신 예시 프로필로 소개해 드려요.'), 300);
 }
 
 function renderDoc(key) {
@@ -724,7 +753,7 @@ function renderSignup() {
   let body = '';
   if (step === 'agree') {
     const all = CONSENTS.every(c => d.agree[c.key]);
-    body = `<h2>반가워요!<br>먼저 확인해 주세요</h2><p class="lead">안전한 만남을 위해 꼭 필요한 내용이에요.</p>
+    body = `${SERVER ? '' : '<button class="guest-bar" type="button" data-guest><span><b>가입이 번거롭다면?</b>예시 프로필로 바로 들어가 볼 수 있어요</span><span class="guest-go">가입 없이 둘러보기</span></button>'}<h2>반가워요!<br>먼저 확인해 주세요</h2><p class="lead">안전한 만남을 위해 꼭 필요한 내용이에요.</p>
       <label class="check all"><input type="checkbox" id="ag-all" ${all ? 'checked' : ''}> <span>모두 동의해요 <small class="opt">(선택 항목 포함)</small></span></label>
       <div class="consents">${CONSENTS.map(c => `<div class="consent ${c.parent ? 'child' : ''}">
         <label class="check"><input type="checkbox" data-ag="${c.key}" ${d.agree[c.key] ? 'checked' : ''} ${c.parent && !d.agree[c.parent] ? 'disabled' : ''}><span><b class="${c.required ? 'req' : 'optl'}">[${c.required ? '필수' : '선택'}]</b> ${c.label}</span></label>
@@ -859,6 +888,8 @@ function bindSignup(step, d) {
     finishSignup();
   };
   if (step === 'agree') {
+    const gb = $app.querySelector('[data-guest]');
+    if (gb) gb.onclick = openGuest;
     const boxes = [...$app.querySelectorAll('[data-ag]')];
     const all = $app.querySelector('#ag-all');
     // 야간 광고 수신은 광고성 정보 수신에 동의해야 고를 수 있어요
