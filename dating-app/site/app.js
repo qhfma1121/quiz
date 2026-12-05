@@ -86,15 +86,44 @@ function timeText(ts) {
   if (sameDay) return d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
   return d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' });
 }
-function avatarStyle(p) { return `background: linear-gradient(135deg, hsl(${p.hue} 75% 72%), hsl(${(p.hue + 40) % 360} 70% 58%));`; }
+function avatarStyle(p) { return `background: linear-gradient(150deg, hsl(${p.hue} 42% 74%), hsl(${(p.hue + 25) % 360} 38% 60%));`; }
+const initial = p => esc(String(p.name || '?').trim().slice(0, 1));
 function avatar(p, cls = '') {
   const photo = p.photos && p.photos[0];
-  return `<div class="av-c ${cls}" style="${avatarStyle(p)}" aria-hidden="true">${photo ? `<img src="${esc(photo)}" alt="">` : esc(p.emoji)}</div>`;
+  return `<div class="av-c ${cls}" style="${avatarStyle(p)}" aria-hidden="true">${photo ? `<img src="${esc(photo)}" alt="">` : `<span class="ini">${initial(p)}</span>`}</div>`;
 }
 function meAsProfile() {
   const u = state.user;
   return { ...u, emoji: u.gender === 'M' ? '🙂' : u.gender === 'F' ? '😊' : '🙂', hue: 345 };
 }
+const svg = (d, w = 22, extra = '') => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${d}</svg>`;
+const P = {
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
+  chat: '<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/>',
+  user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  badge: '<path d="M12 2l2.4 2.1 3.2-.3.7 3.1 2.8 1.6-1.3 2.9 1.3 2.9-2.8 1.6-.7 3.1-3.2-.3L12 22l-2.4-2.1-3.2.3-.7-3.1-2.8-1.6L4.2 12 2.9 9.1l2.8-1.6.7-3.1 3.2.3z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+  eyeoff: '<path d="M17.9 17.9A10 10 0 0 1 12 20c-7 0-10-8-10-8a17 17 0 0 1 5-5.9M9.9 4.2A9 9 0 0 1 12 4c7 0 10 8 10 8a17 17 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M2 2l20 20"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>',
+  pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  flag: '<path d="M4 22V4M4 15s1-1 4-1 5 2 8 2 4-1 4-1V4s-1 1-4 1-5-2-8-2-4 1-4 1"/>',
+  slash: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  heartoff: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/><path d="M3 3l18 18"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2 6-6 2 2-6z"/>',
+};
+const LOGO = `설렘<span class="logo-mark" aria-hidden="true">${svg(P.heart, 18, 'fill="currentColor" stroke="none"')}</span>`;
+const emptyIcon = name => `<div class="empty-ic" aria-hidden="true">${svg(P[name], 28)}</div>`;
 const ICON = {
   sliders: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
   gear: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
@@ -119,11 +148,11 @@ function badges(p, cls = '') {
   const st = STATUS[p.status];
   if (!st) return '';
   return `<div class="badges ${cls}">
-    ${p.verified ? `<span class="pill ok" title="학교·회사 메일로 인증했어요">✓ ${verifiedLabel(p.status)}</span>`
-      : p.status !== 'other' ? `<span class="pill">${st.ic} ${st.l}</span>` : ''}
+    ${p.verified ? `<span class="pill ok" title="학교·회사 메일로 인증했어요">${svg(P.check, 12, 'stroke-width="3"')}${verifiedLabel(p.status)}</span>`
+      : p.status !== 'other' ? `<span class="pill">${st.l}</span>` : ''}
     <span class="pill">${esc(p.field)}</span></div>`;
 }
-const vcheck = p => (p.verified ? ' <span class="vcheck" title="인증된 사용자" aria-label="인증됨">✓</span>' : '');
+const vcheck = p => (p.verified ? ` <span class="vcheck" title="인증된 사용자" aria-label="인증됨">${svg(P.check, 10, 'stroke-width="3.5"')}</span>` : '');
 function genderLabel(g) { return { M: '남성', F: '여성', X: '기타' }[g] || ''; }
 // 지역 고르기: 시·도 → 시·군·구 (값은 '서울 강남구' 형식)
 function splitRegion(r) {
@@ -446,16 +475,16 @@ function tabbar(active) {
   const tab = (key, icon, label, extra = '') =>
     `<a href="#/${key}" ${active === key ? 'aria-current="page"' : ''}><span class="ti" aria-hidden="true">${icon}</span>${label}${extra}</a>`;
   return `<nav class="tabbar" aria-label="주요 메뉴">
-    ${tab('discover', '💗', '둘러보기')}
-    ${tab('matches', '💬', '매칭·대화', badgeN ? `<span class="badge" aria-label="새 소식 ${badgeN}개">${badgeN > 99 ? '99+' : badgeN}</span>` : '')}
-    ${tab('profile', '👤', '내 프로필')}
+    ${tab('discover', svg(P.heart, 24), '둘러보기')}
+    ${tab('matches', svg(P.chat, 24), '매칭·대화', badgeN ? `<span class="badge" aria-label="새 소식 ${badgeN}개">${badgeN > 99 ? '99+' : badgeN}</span>` : '')}
+    ${tab('profile', svg(P.user, 24), '내 프로필')}
   </nav>`;
 }
 function shell({ title, right = '', body, active, back }) {
   $app.innerHTML = `<div class="app">
     <header class="topbar">
-      ${back ? `<button class="icon-btn" type="button" data-back aria-label="뒤로 가기">←</button>` : ''}
-      ${title ? `<h1>${title}</h1>` : `<a class="logo" href="#/" aria-label="설렘 홈">설렘<span aria-hidden="true"> 💗</span></a>`}
+      ${back ? `<button class="icon-btn" type="button" data-back aria-label="뒤로 가기">${svg(P.back, 24)}</button>` : ''}
+      ${title ? `<h1>${title}</h1>` : `<a class="logo" href="#/" aria-label="설렘 홈">${LOGO}</a>`}
       ${right}
     </header>
     <main class="content ${active ? '' : 'no-nav'}" id="main">${body}</main>
@@ -472,7 +501,7 @@ function renderLanding() {
   const started = !!state.user;
   $app.innerHTML = `<div class="landing">
     <nav class="l-nav" aria-label="사이트 메뉴">
-      <a class="logo" href="#/">설렘<span aria-hidden="true"> 💗</span></a>
+      <a class="logo" href="#/">${LOGO}</a>
       <span style="display:flex;gap:8px">${SERVER && !started ? '<a class="btn btn-ghost" href="#/login">로그인</a>' : ''}<a class="btn btn-primary" href="#/${started ? 'discover' : 'signup'}">${started ? '앱 열기' : '시작하기'}</a></span>
     </nav>
     <main>
@@ -484,14 +513,14 @@ function renderLanding() {
             <a class="btn btn-primary" href="#/${started ? 'discover' : 'signup'}">${started ? '이어서 둘러보기' : '무료로 시작하기'}</a>
             <a class="btn btn-ghost" href="#how">어떻게 만나나요?</a>
           </div>
-          <p class="hero-note"><span class="age19" aria-label="19세 이용불가">19</span> 만 19세 이상 · 휴대폰 본인인증 · 대학생·직장인 인증${SERVER ? '' : ' · 체험판은 예시 프로필로 동작해요'}</p>
+          <p class="hero-note"><span class="age19" aria-label="19세 이용불가">19</span>만 19세 이상 · 본인인증 · 학교·회사 인증</p>
         </div>
         <div class="phone" aria-hidden="true">
           <div class="mini-card" style="${avatarStyle(p1)}">
-            <div class="face">${p1.emoji}</div>
-            <div class="cap"><span class="pill ok" style="font-size:11px">✓ 직장인 인증</span><br><strong style="font-size:20px">${p1.name} ${p1.age}</strong><br><small>${p1.region} · 공통 관심사 2개</small></div>
+            <div class="face">${initial(p1)}</div>
+            <div class="cap"><span class="pill ok" style="font-size:11px">${svg(P.check, 11, 'stroke-width="3"')}직장인 인증</span><br><strong style="font-size:20px">${p1.name} ${p1.age}</strong><br><small>${p1.region} · 공통 관심사 2개</small></div>
           </div>
-          <div class="mini-actions"><span>✕</span><span style="color:var(--primary)">♥</span></div>
+          <div class="mini-actions"><span>${svg(P.x, 22, 'stroke-width="2.5"')}</span><span style="color:var(--primary)">${svg(P.heart, 22, 'fill="currentColor" stroke="none"')}</span></div>
         </div>
       </section>
 
@@ -507,18 +536,18 @@ function renderLanding() {
       <section class="section">
         <h2>대학생도, 직장인도 믿고 만나요</h2>
         <div class="grid-3">
-          <div class="feature"><div class="ic" aria-hidden="true">🎓</div><h3>학교·회사 메일 인증</h3><p>학교·회사 메일로 인증하면 ✓ 배지가 붙어요. '인증된 사람만 보기'로 골라 볼 수도 있어요.</p></div>
-          <div class="feature"><div class="ic" aria-hidden="true">🙈</div><h3>같은 회사·학교는 내가 정해요</h3><p>같은 회사·학교 사람을 만나도 괜찮은지 직접 골라요. 둘 중 한 명이라도 원하지 않으면 서로 보이지 않아요.</p></div>
-          <div class="feature"><div class="ic" aria-hidden="true">🔒</div><h3>소속은 비공개</h3><p>회사·학교 이름은 공개하지 않아요. 대학생·직장인 여부와 직종(전공 계열)만 보여요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.badge, 22)}</div><h3>학교·회사 메일 인증</h3><p>학교·회사 메일로 인증하면 인증 배지가 붙어요. '인증된 사람만 보기'로 골라 볼 수도 있어요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.eyeoff, 22)}</div><h3>같은 회사·학교는 내가 정해요</h3><p>같은 회사·학교 사람을 만나도 괜찮은지 직접 골라요. 둘 중 한 명이라도 원하지 않으면 서로 보이지 않아요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.lock, 22)}</div><h3>소속은 비공개</h3><p>회사·학교 이름은 공개하지 않아요. 대학생·직장인 여부와 직종(전공 계열)만 보여요.</p></div>
         </div>
       </section>
 
       <section class="section">
         <h2>안심하고 만나요</h2>
         <div class="grid-3">
-          <div class="feature"><div class="ic" aria-hidden="true">🛡️</div><h3>신고·차단은 바로</h3><p>프로필과 대화창 어디서든 두 번만 누르면 신고하거나 차단할 수 있어요. 차단하면 서로 보이지 않아요.</p></div>
-          <div class="feature"><div class="ic" aria-hidden="true">💸</div><h3>사기 예방 알림</h3><p>전화번호·계좌·송금 이야기가 담긴 메시지는 보내기 전에 한 번 더 알려 드려요.</p></div>
-          <div class="feature"><div class="ic" aria-hidden="true">📍</div><h3>대략적인 거리만</h3><p>정확한 위치는 저장하지 않아요. 시·구 단위와 대략적인 거리만 보여 줘요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.shield, 22)}</div><h3>신고·차단은 바로</h3><p>프로필과 대화창 어디서든 두 번만 누르면 신고하거나 차단할 수 있어요. 차단하면 서로 보이지 않아요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.alert, 22)}</div><h3>사기 예방 알림</h3><p>전화번호·계좌·송금 이야기가 담긴 메시지는 보내기 전에 한 번 더 알려 드려요.</p></div>
+          <div class="feature"><div class="ic" aria-hidden="true">${svg(P.pin, 22)}</div><h3>대략적인 거리만</h3><p>정확한 위치는 저장하지 않아요. 시·구 단위와 대략적인 거리만 보여 줘요.</p></div>
         </div>
       </section>
 
@@ -557,7 +586,7 @@ function renderDoc(key) {
   const doc = LEGAL_DOCS[key];
   setTitle(doc.title);
   const others = [['terms', '이용약관'], ['privacy', '개인정보 처리방침'], ['consent-privacy', '개인정보 수집·이용 동의'], ['consent-sensitive', '민감정보 처리 동의'], ['consent-marketing', '마케팅 활용 동의'], ['consent-ads', '광고성 정보 수신 동의']];
-  $app.innerHTML = `<div class="landing"><nav class="l-nav"><a class="logo" href="#/">설렘<span aria-hidden="true"> 💗</span></a><button class="btn btn-ghost" type="button" id="doc-back">돌아가기</button></nav>
+  $app.innerHTML = `<div class="landing"><nav class="l-nav"><a class="logo" href="#/">${LOGO}</a><button class="btn btn-ghost" type="button" id="doc-back">돌아가기</button></nav>
   <main class="doc-page">
     <h1>${esc(doc.title)}</h1>
     <p class="sub">시행일 ${LEGAL_EFFECTIVE} · 버전 ${LEGAL_VERSION}</p>
@@ -571,7 +600,7 @@ function renderDoc(key) {
 function renderLogin() {
   setTitle('로그인');
   $app.innerHTML = `<div class="app"><div class="ob">
-    <div class="ob-head"><button class="icon-btn" type="button" id="lg-back" aria-label="홈으로">←</button></div>
+    <div class="ob-head"><button class="icon-btn" type="button" id="lg-back" aria-label="홈으로">${svg(P.back, 24)}</button></div>
     <main class="ob-body"><h2>다시 오셨군요!</h2><p class="lead">가입할 때 인증한 휴대폰으로 본인인증하면 바로 로그인돼요. 비밀번호는 없어요.</p>
       ${identityHTML()}
       <p class="sub" style="margin-top:16px">처음이신가요? <a href="#/signup">가입하기</a></p></main>
@@ -585,7 +614,7 @@ function renderLogin() {
 
 function renderNotFound() {
   setTitle('페이지 없음');
-  $app.innerHTML = `<div class="landing"><div class="empty"><div class="big" aria-hidden="true">🧭</div><h1>페이지를 찾을 수 없어요</h1><p>주소가 바뀌었거나 없는 페이지예요.</p><a class="btn btn-primary" href="#/">홈으로</a></div></div>`;
+  $app.innerHTML = `<div class="landing"><div class="empty">${emptyIcon('compass')}<h1>페이지를 찾을 수 없어요</h1><p>주소가 바뀌었거나 없는 페이지예요.</p><a class="btn btn-primary" href="#/">홈으로</a></div></div>`;
 }
 
 /* ================= 가입 ================= */
@@ -646,7 +675,7 @@ function renderSignup() {
   } else if (step === 'identity') {
     body = d.identity
       ? `<h2>본인인증을 마쳤어요</h2><p class="lead">다음 단계로 넘어가 주세요.</p>
-        <div class="verify-box ok"><span class="vb-ic" aria-hidden="true">✓</span><div><strong>휴대폰 본인인증 완료</strong><div class="sub">만 ${d.identity.age ?? calcAge(d.identity.birth)}세 · ${genderLabel(d.identity.gender)} · 이름과 번호는 저장하지 않았어요</div></div></div>`
+        <div class="verify-box ok"><span class="vb-ic" aria-hidden="true">${svg(P.check, 18, 'stroke-width="3"')}</span><div><strong>휴대폰 본인인증 완료</strong><div class="sub">만 ${d.identity.age ?? calcAge(d.identity.birth)}세 · ${genderLabel(d.identity.gender)} · 이름과 번호는 저장하지 않았어요</div></div></div>`
       : `<h2>휴대폰으로<br>본인인증을 해 주세요</h2><p class="lead">만 19세 이상인지 확인하고, 한 사람이 여러 계정을 만들지 못하게 하기 위해서예요.</p>${identityHTML()}`;
   } else if (step === 'basic') {
     const idt = d.identity || {};
@@ -660,7 +689,7 @@ function renderSignup() {
     const jl = jobLabel(d.status);
     body = `<h2>지금 무엇을 하고 계세요?</h2><p class="lead">비슷한 사람을 찾는 데 써요. 회사·학교 이름은 묻지 않아요.</p>
       <div class="field" role="radiogroup" aria-labelledby="lb-st"><span class="label" id="lb-st">신분</span><div class="seg">
-        ${Object.entries(STATUS).map(([v, st]) => `<input type="radio" name="st" id="st-${v}" value="${v}" ${d.status === v ? 'checked' : ''}><label for="st-${v}">${st.ic} ${st.l}</label>`).join('')}
+        ${Object.entries(STATUS).map(([v, st]) => `<input type="radio" name="st" id="st-${v}" value="${v}" ${d.status === v ? 'checked' : ''}><label for="st-${v}">${st.l}</label>`).join('')}
       </div><div class="hint">${d.status ? STATUS[d.status].desc : '대학원생은 대학생을, 취업 준비·프리랜서·자영업은 \'그 외\'를 골라 주세요.'}</div></div>
       ${d.status ? `
       <div class="field"><label for="f-field">${fieldLabel(d.status)}</label><select class="input" id="f-field"><option value="">선택해 주세요</option>${fieldOptions(d.status).map(o => `<option ${d.field === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
@@ -671,8 +700,8 @@ function renderSignup() {
     const kind = d.status === 'student' ? '학교' : '회사';
     body = d.status === 'other'
       ? `<h2>인증은 나중에 해도 돼요</h2><p class="lead">인증하지 않아도 모든 기능을 쓸 수 있어요.</p><div class="card-box">${verifyBox(null, 'other')}</div>`
-      : `<h2>${kind} 메일로<br>인증해 보세요 <span class="opt" style="font-size:16px">(선택)</span></h2>
-        <p class="lead">인증하면 프로필에 <strong style="color:var(--text)">✓ ${verifiedLabel(d.status)}</strong> 배지가 붙어요.</p>
+      : `<h2>${kind} 메일로<br>인증해 보세요 </h2>
+        <p class="lead">선택 사항이에요. 인증하면 프로필에 <strong style="color:var(--text)">${verifiedLabel(d.status)}</strong> 배지가 붙어요.</p>
         <div class="card-box">${verifyBox(d.verified, d.status)}${d.verified ? sameOrgQ(d, kind) : ''}</div>
         <ul class="why">
           <li><strong>믿을 수 있어요</strong> — 인증한 사람만 보고 싶어 하는 분에게도 보여요.</li>
@@ -693,7 +722,7 @@ function renderSignup() {
   const hideNext = step === 'identity' && !d.identity;
   $app.innerHTML = `<div class="app"><div class="ob">
     <div class="ob-head">
-      <button class="icon-btn" type="button" id="ob-back" aria-label="${obStep === 0 ? '홈으로' : '이전 단계'}">←</button>
+      <button class="icon-btn" type="button" id="ob-back" aria-label="${obStep === 0 ? '홈으로' : '이전 단계'}">${svg(P.back, 24)}</button>
       <div class="progress" role="progressbar" aria-label="가입 진행률" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
       <span class="step-count">${obStep + 1}/${STEPS.length}</span>
     </div>
@@ -708,9 +737,9 @@ function renderSignup() {
 }
 function photoGrid(photos) {
   return `<div class="photos">${[0, 1, 2].map(i => photos[i]
-    ? `<div class="photo-slot"><img src="${photos[i]}" alt="내 사진 ${i + 1}"><button class="rm" type="button" data-rm="${i}" aria-label="사진 ${i + 1} 삭제">✕</button></div>`
+    ? `<div class="photo-slot"><img src="${photos[i]}" alt="내 사진 ${i + 1}"><button class="rm" type="button" data-rm="${i}" aria-label="사진 ${i + 1} 삭제">${svg(P.x, 14, 'stroke-width="2.5"')}</button></div>`
     : i === photos.length
-      ? `<label class="photo-slot"><input type="file" accept="image/*" class="sr-only" id="photo-in"><span><span class="plus" aria-hidden="true">＋</span>${i === 0 ? '대표 사진' : '사진 추가'}</span></label>`
+      ? `<label class="photo-slot"><input type="file" accept="image/*" class="sr-only" id="photo-in"><span><span class="plus" aria-hidden="true">${svg(P.plus, 26)}</span>${i === 0 ? '대표 사진' : '사진 추가'}</span></label>`
       : `<div class="photo-slot" aria-hidden="true"></div>`).join('')}</div>`;
 }
 function bindPhotos(root, photos, rerender) {
@@ -881,8 +910,8 @@ function emailError(email, status) {
 }
 function verifyBox(v, status) {
   if (status === 'other') return `<p class="sub" style="margin:4px 0 0">프리랜서·자영업·취업 준비 중인 분은 정식 버전에서 사업자등록증이나 포트폴리오로 인증할 수 있어요. 인증하지 않아도 모든 기능을 쓸 수 있어요.</p>`;
-  if (v) return `<div class="verify-box ok"><span class="vb-ic" aria-hidden="true">✓</span><div><strong>${verifiedLabel(status)} 완료</strong><div class="sub">${esc(v.domain)} · 메일 주소는 저장하지 않았어요</div></div></div>`;
-  return `<div class="verify-box"><span class="vb-ic" aria-hidden="true">✉️</span><div><strong>아직 인증하지 않았어요</strong><div class="sub">${status === 'student' ? 'ac.kr·edu로 끝나는 학교 메일' : '회사 메일(개인 메일 제외)'}로 1분이면 끝나요</div></div></div>
+  if (v) return `<div class="verify-box ok"><span class="vb-ic" aria-hidden="true">${svg(P.check, 18, 'stroke-width="3"')}</span><div><strong>${verifiedLabel(status)} 완료</strong><div class="sub">${esc(v.domain)} · 메일 주소는 저장하지 않았어요</div></div></div>`;
+  return `<div class="verify-box"><span class="vb-ic" aria-hidden="true">${svg(P.mail, 18)}</span><div><strong>아직 인증하지 않았어요</strong><div class="sub">${status === 'student' ? 'ac.kr·edu로 끝나는 학교 메일' : '회사 메일(개인 메일 제외)'}로 1분이면 끝나요</div></div></div>
     <button class="btn btn-primary btn-block" type="button" id="do-verify" style="margin-top:10px">${status === 'student' ? '학교' : '회사'} 메일로 인증하기</button>`;
 }
 function openVerifySheet(status, onDone) {
@@ -932,14 +961,14 @@ function openVerifySheet(status, onDone) {
           const r = await api('POST', '/api/email/confirm', { ticket, code: c.value });
           closeSheet();
           onDone({ ...r, ticket });
-          toast(`${verifiedLabel(status)}이 끝났어요! 프로필에 ✓ 배지가 붙었어요.`);
+          toast(`${verifiedLabel(status)}이 끝났어요! 프로필에 인증 배지가 붙었어요.`);
         } catch (x) { err.textContent = x.message; if (/5번/.test(x.message)) c.disabled = true; else c.select(); }
         return;
       }
       if (c.value === code) {
         closeSheet();
         onDone({ type: status, domain, at: Date.now() });
-        toast(`${verifiedLabel(status)}이 끝났어요! 프로필에 ✓ 배지가 붙었어요.`);
+        toast(`${verifiedLabel(status)}이 끝났어요! 프로필에 인증 배지가 붙었어요.`);
         return;
       }
       tries++;
@@ -1002,14 +1031,14 @@ function cardHTML(p, behind) {
   const shared = sharedInterests(p);
   const tags = [...shared, ...p.interests.filter(i => !shared.includes(i))];
   return `<article class="card ${behind ? 'behind' : ''}" data-id="${p.id}" ${behind ? 'aria-hidden="true"' : `aria-label="${esc(p.name)}, ${p.age}세, ${esc(p.region)}"`}>
-    <div class="card-photo" style="${avatarStyle(p)}">${p.photos && p.photos[0] ? `<img src="${esc(p.photos[0])}" alt="">` : `<span class="avatar-face" aria-hidden="true">${p.emoji}</span>`}</div>
+    <div class="card-photo" style="${avatarStyle(p)}">${p.photos && p.photos[0] ? `<img src="${esc(p.photos[0])}" alt="">` : `<span class="avatar-face" aria-hidden="true">${initial(p)}</span>`}</div>
     <div class="stamp like" aria-hidden="true">좋아요</div><div class="stamp nope" aria-hidden="true">패스</div>
-    ${behind ? '' : `<button class="card-more" type="button" data-detail aria-label="${esc(p.name)}님 프로필 자세히 보기">ⓘ</button>`}
+    ${behind ? '' : `<button class="card-more" type="button" data-detail aria-label="${esc(p.name)}님 프로필 자세히 보기">${svg(P.info, 22)}</button>`}
     <div class="card-info">
       ${badges(p)}
       <h2>${esc(p.name)} <small>${p.age}</small></h2>
       <div class="card-meta">${[p.job, p.region, distText(p.dist)].filter(Boolean).map(esc).join(' · ')}</div>
-      ${shared.length ? `<div class="card-meta" style="margin-top:-6px"><strong>💗 공통 관심사 ${shared.length}개</strong></div>` : ''}
+      ${shared.length ? `<div class="card-shared">공통 관심사 ${shared.length}개</div>` : ''}
       <div class="card-tags">${tags.map(t => `<span class="tag ${shared.includes(t) ? 'shared' : ''}">${esc(t)}</span>`).join('')}</div>
     </div>
   </article>`;
@@ -1022,7 +1051,7 @@ function renderDiscover() {
   if (!list.length) {
     const passed = Object.values(state.swiped).filter(v => v === 'pass').length;
     const hiddenOrg = SERVER ? HIDDEN_ORG : candidates({ ignoreOrg: true }).filter(hiddenByMe).length;
-    shell({ right, active: 'discover', body: `<div class="empty"><div class="big" aria-hidden="true">🌙</div>
+    shell({ right, active: 'discover', body: `<div class="empty">${emptyIcon('moon')}
       <h2>지금은 소개해 드릴 분이 없어요</h2><p>${fs ? `지금 <strong>${esc(fs)}</strong> 보고 있어요. ` : ''}조건을 넓히거나, 넘겼던 분들을 다시 볼 수 있어요.</p>
       ${hiddenOrg ? `<p class="sub">같은 ${orgKind(state.user)}라서 숨긴 분이 ${hiddenOrg}명 있어요. <button type="button" class="linkish" id="org-widen">필터에서 바꾸기</button></p>` : ''}
       <div class="stack">
@@ -1049,12 +1078,12 @@ function renderDiscover() {
     <h2 class="sr-only">추천 프로필</h2>
     <div class="deck" id="deck">${second ? cardHTML(second, true) : ''}${cardHTML(top, false)}</div>
     <div class="actions">
-      <div><button class="act small" type="button" id="undo" aria-label="되돌리기" ${canUndo ? '' : 'disabled'}>↶</button><span class="act-label">되돌리기</span></div>
-      <div><button class="act pass" type="button" id="pass" aria-label="${esc(top.name)}님 패스">✕</button><span class="act-label">패스</span></div>
-      <div><button class="act like" type="button" id="like" aria-label="${esc(top.name)}님 좋아요">♥</button><span class="act-label">좋아요</span></div>
-      <div><button class="act small" type="button" id="info" aria-label="${esc(top.name)}님 자세히 보기">ⓘ</button><span class="act-label">자세히</span></div>
+      <button class="act small" type="button" id="undo" aria-label="되돌리기" title="되돌리기" ${canUndo ? '' : 'disabled'}>${svg(P.undo, 20)}</button>
+      <button class="act pass" type="button" id="pass" aria-label="${esc(top.name)}님 패스" title="패스">${svg(P.x, 30, 'stroke-width="2.5"')}</button>
+      <button class="act like" type="button" id="like" aria-label="${esc(top.name)}님 좋아요" title="좋아요">${svg(P.heart, 30, 'fill="currentColor" stroke="none"')}</button>
+      <button class="act small" type="button" id="info" aria-label="${esc(top.name)}님 자세히 보기" title="자세히">${svg(P.info, 20)}</button>
     </div>
-    <p class="kbd-hint">키보드: ← 패스 · → 좋아요 · ↑ 자세히</p>` });
+    <p class="kbd-hint">키보드 ← 패스 · → 좋아요 · ↑ 자세히</p>` });
   const card = $app.querySelector('.card:not(.behind)');
   let busy = false;
   const decide = (action, fromSwipe) => {
@@ -1146,10 +1175,10 @@ function showMatch(p) {
   const me = meAsProfile();
   const sheet = openSheet(`<div class="match-modal">
     <div class="duo">
-      <div class="av" style="${avatarStyle(me)}">${me.photos && me.photos[0] ? `<img src="${me.photos[0]}" alt="">` : me.emoji}</div>
-      <div class="av" style="${avatarStyle(p)}">${p.photos && p.photos[0] ? `<img src="${esc(p.photos[0])}" alt="">` : p.emoji}</div>
+      <div class="av" style="${avatarStyle(me)}">${me.photos && me.photos[0] ? `<img src="${esc(me.photos[0])}" alt="">` : `<span class="ini">${initial(me)}</span>`}</div>
+      <div class="av" style="${avatarStyle(p)}">${p.photos && p.photos[0] ? `<img src="${esc(p.photos[0])}" alt="">` : `<span class="ini">${initial(p)}</span>`}</div>
     </div>
-    <h2>서로 좋아요! 🎉</h2>
+    <h2>서로 좋아요!</h2>
     <p>${esc(p.name)}님도 ${esc(state.user.name)}님을 좋아해요.${sharedInterests(p).length ? `<br>둘 다 <strong>${esc(josa(sharedInterests(p).slice(0, 2).join(', '), '을/를'))}</strong> 좋아하네요.` : ''}</p>
     <div class="sheet-actions">
       <button class="btn btn-primary" type="button" id="m-chat" autofocus>지금 대화하기</button>
@@ -1213,7 +1242,7 @@ function openFilters({ focus } = {}) {
 function openProfileSheet(p, { inChat = false } = {}) {
   const shared = sharedInterests(p);
   const s = openSheet(`
-    <div class="detail-photo" style="${avatarStyle(p)}">${p.photos && p.photos.length ? `<div class="detail-photos">${p.photos.map((u, i) => `<img src="${esc(u)}" alt="${esc(p.name)}님 사진 ${i + 1}">`).join('')}</div>` : `<span class="avatar-face" aria-hidden="true">${p.emoji}</span>`}</div>
+    <div class="detail-photo" style="${avatarStyle(p)}">${p.photos && p.photos.length ? `<div class="detail-photos">${p.photos.map((u, i) => `<img src="${esc(u)}" alt="${esc(p.name)}님 사진 ${i + 1}">`).join('')}</div>` : `<span class="avatar-face" aria-hidden="true">${initial(p)}</span>`}</div>
     <h2>${esc(p.name)}, ${p.age}${vcheck(p)}</h2>
     ${badges(p, 'light')}
     <dl class="kv"><dt>${jobLabel(p.status).l}</dt><dd>${esc(p.job)}</dd><dt>${fieldLabel(p.status)}</dt><dd>${esc(p.field)}</dd><dt>지역</dt><dd>${[p.region, distText(p.dist)].filter(Boolean).map(esc).join(' · ')}</dd>${p.height ? `<dt>키</dt><dd>${p.height}cm</dd>` : ''}</dl>
@@ -1285,7 +1314,7 @@ function renderMatches() {
   const threads = ids.filter(id => (state.messages[id] || []).length).sort((a, b) => lastMsg(b).at - lastMsg(a).at);
   let body;
   if (!ids.length) {
-    body = `<div class="empty"><div class="big" aria-hidden="true">💌</div><h2>아직 매칭된 분이 없어요</h2>
+    body = `<div class="empty">${emptyIcon('heart')}<h2>아직 매칭된 분이 없어요</h2>
       <p>마음에 드는 분께 좋아요를 눌러 보세요.<br>상대도 좋아요를 누르면 여기에서 대화할 수 있어요.</p>
       <div class="stack"><a class="btn btn-primary" href="#/discover">둘러보러 가기</a></div></div>`;
   } else {
@@ -1298,7 +1327,7 @@ function renderMatches() {
           <div class="tx"><div class="nm"><span>${esc(p.name)}${vcheck(p)}</span><time>${timeText(m.at)}</time></div>
           <div class="last">${m.from === 'me' ? '나: ' : ''}${esc(m.text)}</div></div>
           ${unread ? `<span class="dot" aria-label="안 읽은 메시지 ${unread}개"></span>` : ''}</a></li>`;
-      }).join('')}</ul>` : `<p style="color:var(--muted)">위의 새 매칭을 눌러 먼저 인사해 보세요 👋</p>`}`;
+      }).join('')}</ul>` : `<p style="color:var(--muted)">위의 새 매칭을 눌러 먼저 인사해 보세요.</p>`}`;
   }
   shell({ title: '매칭·대화', active: 'matches', body });
 }
@@ -1310,7 +1339,7 @@ let replyTimer;
 function icebreakers(p) {
   const shared = sharedInterests(p);
   const list = [];
-  if (shared[0]) list.push(`안녕하세요! 저도 ${shared[0]} 좋아해요 😊`);
+  if (shared[0]) list.push(`안녕하세요! 저도 ${shared[0]} 좋아해요`);
   if (shared[1]) list.push(`${josa(shared[1], '은/는')} 어떻게 시작하게 되셨어요?`);
   if (p.prompt) list.push(`'${p.prompt.q}' 답 보고 궁금해졌어요! 더 들려주세요`);
   list.push(`반가워요 ${p.name}님! 요즘 주말엔 주로 뭐 하세요?`);
@@ -1319,7 +1348,7 @@ function icebreakers(p) {
 function renderChat(id) {
   const p = byId(id);
   if (!p || !state.matches[id] || isBlocked(id)) {
-    shell({ title: '대화', back: 'matches', body: `<div class="empty"><div class="big" aria-hidden="true">💭</div><h2>대화를 찾을 수 없어요</h2><p>매칭이 취소됐거나 차단한 상대예요.</p><a class="btn btn-primary" href="#/matches">대화 목록으로</a></div>` });
+    shell({ title: '대화', back: 'matches', body: `<div class="empty">${emptyIcon('chat')}<h2>대화를 찾을 수 없어요</h2><p>매칭이 취소됐거나 차단한 상대예요.</p><a class="btn btn-primary" href="#/matches">대화 목록으로</a></div>` });
     return;
   }
   setTitle(`${p.name}님과 대화`);
@@ -1328,22 +1357,22 @@ function renderChat(id) {
   const msgs = state.messages[id] || (state.messages[id] = []);
   $app.innerHTML = `<div class="app chat">
     <header class="topbar">
-      <button class="icon-btn" type="button" id="c-back" aria-label="대화 목록으로">←</button>
+      <button class="icon-btn" type="button" id="c-back" aria-label="대화 목록으로">${svg(P.back, 24)}</button>
       <button class="chat-head-btn" type="button" id="c-prof" aria-label="${esc(p.name)}님 프로필 보기">${avatar(p, 'av-xs')}<span style="min-width:0"><strong>${esc(p.name)}${vcheck(p)}</strong><small>${esc(p.job)} · ${esc(p.region)}</small></span></button>
-      <button class="icon-btn" type="button" id="c-menu" aria-label="대화 메뉴">⋯</button>
+      <button class="icon-btn" type="button" id="c-menu" aria-label="대화 메뉴">${svg(P.more, 24)}</button>
     </header>
     <div class="msgs" id="msgs" role="log" aria-live="polite" aria-label="메시지"></div>
     <div class="suggest" id="suggest" aria-label="추천 첫 마디"></div>
     <form class="composer" id="composer">
       <label for="c-in" class="sr-only">메시지 입력</label>
       <textarea id="c-in" rows="1" maxlength="500" placeholder="메시지를 입력하세요" enterkeyhint="send"></textarea>
-      <button class="send" type="submit" id="c-send" aria-label="보내기" disabled>↑</button>
+      <button class="send" type="submit" id="c-send" aria-label="보내기" disabled>${svg(P.up, 20, 'stroke-width="2.5"')}</button>
     </form>
   </div>`;
   const box = $app.querySelector('#msgs'), input = $app.querySelector('#c-in'), sendBtn = $app.querySelector('#c-send'), sug = $app.querySelector('#suggest');
   const draw = (typing = false) => {
     let html = '';
-    if (!state.tipClosed) html += `<div class="safety-tip"><strong>🛡️ 안전 수칙</strong><br>처음 만날 땐 사람 많은 공개된 장소에서, 주변에 일정을 알려 두세요. 돈을 요구하면 바로 신고해 주세요.<button class="icon-btn" type="button" id="tip-x" aria-label="안전 수칙 닫기">✕</button></div>`;
+    if (!state.tipClosed) html += `<div class="safety-tip"><strong>안전 수칙</strong><br>처음 만날 땐 사람 많은 공개된 장소에서, 주변에 일정을 알려 두세요. 돈을 요구하면 바로 신고해 주세요.<button class="icon-btn" type="button" id="tip-x" aria-label="안전 수칙 닫기">${svg(P.x, 16)}</button></div>`;
     html += `<div class="chat-intro">${avatar(p)}<div><strong>${esc(p.name)}님과 매칭됐어요</strong></div><div style="font-size:14px">${timeText(state.matches[id].at)}${sharedInterests(p).length ? ` · 공통 관심사: ${sharedInterests(p).map(esc).join(', ')}` : ''}</div></div>`;
     let lastDay = '';
     msgs.forEach((m, i) => {
@@ -1413,10 +1442,10 @@ function renderChat(id) {
   $app.querySelector('#c-prof').onclick = () => openProfileSheet(p, { inChat: true });
   $app.querySelector('#c-menu').onclick = () => {
     const s = openSheet(`<ul class="menu-list">
-      <li><button type="button" data-a="profile">👤 프로필 보기</button></li>
-      <li><button type="button" data-a="unmatch">💔 매칭 취소</button></li>
-      <li><button type="button" data-a="block">🚫 차단하기</button></li>
-      <li><button type="button" data-a="report" class="danger">🚨 신고하기</button></li>
+      <li><button type="button" data-a="profile">${svg(P.user, 20)}프로필 보기</button></li>
+      <li><button type="button" data-a="unmatch">${svg(P.heartoff, 20)}매칭 취소</button></li>
+      <li><button type="button" data-a="block">${svg(P.slash, 20)}차단하기</button></li>
+      <li><button type="button" data-a="report" class="danger">${svg(P.flag, 20)}신고하기</button></li>
     </ul><div class="sheet-actions"><button class="btn btn-ghost" type="button" data-a="close">닫기</button></div>`, { label: '대화 메뉴' });
     s.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
       const a = b.dataset.a;
@@ -1447,7 +1476,7 @@ function renderChat(id) {
 /* ================= 내 프로필 ================= */
 function completeness(u) {
   const checks = [
-    [!!u.verified || u.status === 'other', '학교·회사 메일로 인증해 보세요 (✓ 배지가 붙어요)'],
+    [!!u.verified || u.status === 'other', '학교·회사 메일로 인증해 보세요 (인증 배지가 붙어요)'],
     [u.photos.length > 0, '사진을 1장 이상 올려 보세요 (매칭 확률이 높아져요)'],
     [u.photos.length > 1, '사진을 2장 이상 올려 보세요'],
     [u.bio.length >= 40, '자기소개를 40자 이상 써 보세요'],
@@ -1467,10 +1496,10 @@ function renderProfile() {
     <div class="me-head">${avatar(me)}<h2>${esc(u.name)}, ${u.age}${vcheck(u)}</h2><p>${esc(u.job)} · ${esc(u.region)}</p>${badges(u, 'light center')}</div>
     <div class="card-box"><h3>프로필 완성도 <span style="color:var(--primary)">${c.pct}%</span></h3>
       <div class="meter" role="progressbar" aria-label="프로필 완성도" aria-valuenow="${c.pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${c.pct}%"></i></div>
-      ${c.todo.length ? `<ul class="todo">${c.todo.slice(0, 3).map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p style="margin:6px 0 0;color:var(--muted);font-size:14px">완벽해요! 🎉</p>'}
+      ${c.todo.length ? `<ul class="todo">${c.todo.slice(0, 3).map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p style="margin:6px 0 0;color:var(--muted);font-size:14px">모든 항목을 채웠어요.</p>'}
       <a class="btn btn-primary btn-block" href="#/edit" style="margin-top:14px">프로필 수정하기</a></div>
     <div class="card-box"><h3>신분·인증</h3>
-      <div class="row-item"><span>신분</span><strong>${STATUS[u.status].ic} ${STATUS[u.status].l}</strong></div>
+      <div class="row-item"><span>신분</span><strong>${STATUS[u.status].l}</strong></div>
       <div class="row-item"><span>${fieldLabel(u.status)}</span><strong>${esc(u.field)}</strong></div>
       <div style="margin-top:8px">${verifyBox(u.verified, u.status)}</div></div>
     <div class="card-box"><h3>활동</h3>
@@ -1500,7 +1529,7 @@ function renderEdit() {
       <div class="field"><label for="e-bio">자기소개</label><textarea class="input" id="e-bio" maxlength="300">${esc(e.bio)}</textarea><div class="counter"><span id="e-bio-n">${e.bio.length}</span>/300</div></div>
       <div class="field"><label for="e-prompt">요즘 빠져 있는 것 <span class="opt">(선택)</span></label><input class="input" id="e-prompt" maxlength="40" placeholder="예: 동네 빵집 도장 깨기" value="${esc(e.prompt.a)}"></div>
       <div class="field" role="radiogroup" aria-labelledby="lb-es"><span class="label" id="lb-es">신분</span><div class="seg">
-        ${Object.entries(STATUS).map(([v, st]) => `<input type="radio" name="es" id="es-${v}" value="${v}" ${e.status === v ? 'checked' : ''}><label for="es-${v}">${st.ic} ${st.l}</label>`).join('')}</div>
+        ${Object.entries(STATUS).map(([v, st]) => `<input type="radio" name="es" id="es-${v}" value="${v}" ${e.status === v ? 'checked' : ''}><label for="es-${v}">${st.l}</label>`).join('')}</div>
         ${u.verified && e.status !== u.status ? '<div class="error">신분을 바꾸면 인증 배지가 사라지고 다시 인증해야 해요.</div>' : ''}</div>
       <div class="field"><label for="e-field">${fieldLabel(e.status)}</label><select class="input" id="e-field"><option value="">선택해 주세요</option>${fieldOptions(e.status).map(o => `<option ${e.field === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
       <div class="field"><label for="e-job">${jobLabel(e.status).l}</label><input class="input" id="e-job" maxlength="20" placeholder="${jobLabel(e.status).ph}" value="${esc(e.job)}"></div>
