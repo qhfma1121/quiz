@@ -1,0 +1,663 @@
+'use strict';
+/*
+ * 설렘 서버 — 회원가입(휴대폰 본인인증), 학교·회사 메일 인증, 추천·매칭, 실시간 채팅, 신고·차단.
+ * 외부 패키지 없이 Node.js 22 이상에서 돌아가요. (메일 발송만 nodemailer가 있으면 SMTP로 보내요)
+ *
+ *   node server/server.js            → http://localhost:8080
+ *
+ * 설정은 환경 변수로 해요. server/.env.example 을 보세요.
+ */
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const vm = require('node:vm');
+const { open, tx } = require('./db');
+const identity = require('./identity');
+const mailer = require('./mailer');
+
+/* ---------------- 설정 ---------------- */
+loadDotEnv(path.join(__dirname, '.env'));
+const env = process.env;
+const PROD = env.NODE_ENV === 'production';
+const PORT = +env.PORT || 8080;
+const SITE_DIR = path.resolve(__dirname, '..', 'site');
+const DATA_DIR = path.resolve(env.DATA_DIR || path.join(__dirname, 'data'));
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const SECRET = env.APP_SECRET || (PROD ? '' : 'dev-secret-change-me');
+if (!SECRET || SECRET.length < 16) fail('APP_SECRET(16자 이상)를 설정해 주세요.');
+const TRUST_PROXY = env.TRUST_PROXY === '1';
+const CONSENT_VERSION = '2026-12-05';
+const SESSION_DAYS = 90;
+const MIN_AGE = 19;
+const ALLOW_DEV_IDENTITY = !identity.portoneConfigured(env) && (!PROD || env.ALLOW_DEV_IDENTITY === '1');
+if (PROD && !identity.portoneConfigured(env) && !ALLOW_DEV_IDENTITY) fail('운영 모드에서는 PortOne 본인인증 키(PORTONE_STORE_ID, PORTONE_CHANNEL_KEY, PORTONE_API_SECRET)가 필요해요.');
+if (PROD && !mailer.configured(env)) console.warn('[경고] SMTP 설정이 없어서 학교·회사 메일 인증번호를 보낼 수 없어요.');
+
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+const db = open(DATA_DIR);
+
+// 사이트와 같은 목록(관심사·지역·직종 등)을 쓰기 위해 site/data.js 를 읽어요
+const SHARED = vm.runInNewContext(fs.readFileSync(path.join(SITE_DIR, 'data.js'), 'utf8') +
+  ';({ INTERESTS, REGIONS, REGION_COORDS, STATUS, JOB_FIELDS, MAJOR_FIELDS, FREE_MAIL })');
+
+const LEGAL = {
+  company: env.COMPANY_NAME || '', ceo: env.COMPANY_CEO || '', bizNo: env.COMPANY_BIZ_NO || '',
+  address: env.COMPANY_ADDRESS || '', email: env.COMPANY_EMAIL || '', phone: env.COMPANY_PHONE || '',
+  privacyOfficer: env.PRIVACY_OFFICER || '', privacyEmail: env.PRIVACY_EMAIL || env.COMPANY_EMAIL || '',
+  hosting: env.HOSTING_PROVIDER || '', hostingCountry: env.HOSTING_COUNTRY || '', mailProvider: env.MAIL_PROVIDER || '',
+};
+
+/* ---------------- 공통 도우미 ---------------- */
+function fail(msg) { console.error('[설정 오류] ' + msg); process.exit(1); }
+function loadDotEnv(file) {
+  if (!fs.existsSync(file)) return;
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+}
+const now = () => Date.now();
+const rid = (n = 16) => crypto.randomBytes(n).toString('base64url');
+const hmac = v => crypto.createHmac('sha256', SECRET).update(String(v)).digest('hex');
+const sha = v => crypto.createHash('sha256').update(String(v)).digest('hex');
+const pair = (x, y) => (x < y ? [x, y] : [y, x]);
+function calcAge(birth) {
+  const b = new Date(birth + 'T00:00:00+09:00');
+  if (isNaN(b)) return null;
+  const t = new Date(Date.now() + 9 * 3600e3); // 한국 시간 기준
+  let age = t.getUTCFullYear() - b.getUTCFullYear();
+  const m = t.getUTCMonth() - b.getUTCMonth();
+  if (m < 0 || (m === 0 && t.getUTCDate() < new Date(b.getTime() + 9 * 3600e3).getUTCDate())) age--;
+  return age;
+}
+function distKm(r1, r2) {
+  if (r1 === r2 && SHARED.REGION_COORDS[r1]) return 1;
+  const a = SHARED.REGION_COORDS[r1], b = SHARED.REGION_COORDS[r2];
+  if (!a || !b) return null;
+  const R = 6371, rad = Math.PI / 180;
+  const dLa = (b[0] - a[0]) * rad, dLo = (b[1] - a[1]) * rad;
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLo / 2) ** 2;
+  return Math.max(1, Math.round(2 * R * Math.asin(Math.sqrt(h))));
+}
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const bad = msg => new HttpError(400, msg);
+
+// 아주 단순한 메모리 속도 제한 (서버 한 대 기준)
+const buckets = new Map();
+function limit(key, max, windowMs) {
+  const t = now(), b = buckets.get(key);
+  if (!b || b.reset < t) { buckets.set(key, { n: 1, reset: t + windowMs }); return; }
+  if (++b.n > max) throw new HttpError(429, '요청이 너무 많아요. 잠시 후 다시 시도해 주세요.');
+}
+setInterval(() => { const t = now(); for (const [k, b] of buckets) if (b.reset < t) buckets.delete(k); }, 60e3).unref();
+setInterval(() => {
+  const t = now();
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(t);
+  db.prepare('DELETE FROM identities WHERE expires_at < ?').run(t);
+  db.prepare('DELETE FROM email_codes WHERE expires_at < ?').run(t);
+  db.prepare('DELETE FROM identity_requests WHERE created_at < ?').run(t - 3600e3);
+  // 보관 기간이 끝난 기록 파기 (개인정보 처리방침 2항)
+  db.prepare('DELETE FROM access_logs WHERE at < ?').run(t - 92 * 864e5);
+  db.prepare("DELETE FROM reports WHERE status != 'open' AND handled_at < ?").run(t - 365 * 864e5);
+  db.prepare('DELETE FROM consents WHERE at < ? AND user_id NOT IN (SELECT id FROM users)').run(t - 3 * 365 * 864e5);
+}, 10 * 60e3).unref();
+
+/* ---------------- 입력 검사 (사이트의 가입 단계와 같은 규칙) ---------------- */
+const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+function cleanProfile(p, { partial = false } = {}) {
+  const o = {};
+  const has = k => !partial || k in p;
+  if (has('nickname')) { o.nickname = str(p.nickname, 10); if (o.nickname.length < 2) throw bad('닉네임은 2~10자로 입력해 주세요.'); }
+  if (has('interestedIn')) { if (!['F', 'M', 'A'].includes(p.interestedIn)) throw bad('만나고 싶은 상대를 선택해 주세요.'); o.interested_in = p.interestedIn; }
+  if (has('status')) { if (!SHARED.STATUS[p.status]) throw bad('신분을 골라 주세요.'); o.status = p.status; }
+  if (has('field')) {
+    const st = o.status || p._status;
+    const opts = st === 'student' ? SHARED.MAJOR_FIELDS : SHARED.JOB_FIELDS;
+    if (!opts.includes(p.field)) throw bad('직종(전공 계열)을 선택해 주세요.');
+    o.field = p.field;
+  }
+  if (has('job')) { o.job = str(p.job, 20); if (!o.job) throw bad('직업(학과)을 입력해 주세요.'); }
+  if (has('region')) { if (!SHARED.REGIONS.includes(p.region)) throw bad('사는 지역을 선택해 주세요.'); o.region = p.region; }
+  if (has('height')) {
+    if (p.height === null || p.height === '' || p.height === undefined) o.height = null;
+    else { const h = Math.round(+p.height); if (!(h >= 120 && h <= 230)) throw bad('키는 120~230cm 사이로 입력해 주세요.'); o.height = h; }
+  }
+  if (has('interests')) {
+    const list = Array.isArray(p.interests) ? [...new Set(p.interests.filter(i => SHARED.INTERESTS.includes(i)))] : [];
+    if (list.length < 3 || list.length > 10) throw bad('관심사는 3~10개 골라 주세요.');
+    o.interests = JSON.stringify(list);
+  }
+  if (has('bio')) { o.bio = str(p.bio, 300); if (o.bio.length < 10) throw bad('자기소개를 10자 이상 써 주세요.'); }
+  if (has('prompt')) o.prompt = str(p.prompt, 40) || null;
+  return o;
+}
+function emailError(email, status) {
+  const m = /^[^\s@]+@([a-z0-9-]+(\.[a-z0-9-]+)+)$/i.exec(String(email || '').trim());
+  if (!m) return '메일 주소 형식을 확인해 주세요.';
+  const dom = m[1].toLowerCase();
+  if (SHARED.FREE_MAIL.includes(dom)) return '개인 메일로는 인증할 수 없어요.';
+  const school = /\.(ac\.kr|edu)$/.test(dom) || /\.edu\.[a-z]{2}$/.test(dom);
+  if (status === 'student' && !school) return '학교 메일(ac.kr이나 edu로 끝나는 주소)을 입력해 주세요.';
+  if (status === 'worker' && school) return '학교 메일이에요. 학생이라면 신분을 대학생으로 바꿔 주세요.';
+  if (status !== 'student' && status !== 'worker') return '대학생·직장인만 메일 인증을 할 수 있어요.';
+  return '';
+}
+
+/* ---------------- 사진 ---------------- */
+function savePhotos(list, oldNames = []) {
+  if (!Array.isArray(list)) throw bad('사진 형식이 올바르지 않아요.');
+  if (list.length > 3) throw bad('사진은 최대 3장까지 올릴 수 있어요.');
+  const names = [];
+  for (const item of list) {
+    const old = typeof item === 'string' && /^\/api\/photos\/([A-Za-z0-9_-]+\.jpg)$/.exec(item);
+    if (old && oldNames.includes(old[1])) { names.push(old[1]); continue; }
+    const m = typeof item === 'string' && /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(item);
+    if (!m) throw bad('사진 형식이 올바르지 않아요.');
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 1.5 * 1024 * 1024) throw bad('사진 한 장은 1.5MB 이하여야 해요.');
+    const isJpeg = buf[0] === 0xff && buf[1] === 0xd8, isPng = buf[0] === 0x89 && buf[1] === 0x50, isWebp = buf.slice(8, 12).toString() === 'WEBP';
+    if (!isJpeg && !isPng && !isWebp) throw bad('이미지 파일만 올릴 수 있어요.');
+    const name = rid(18) + '.jpg';
+    fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
+    names.push(name);
+  }
+  for (const o of oldNames) if (!names.includes(o)) fs.rm(path.join(UPLOAD_DIR, o), { force: true }, () => {});
+  return names;
+}
+
+/* ---------------- 사용자 표현 ---------------- */
+function hue(id) { let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+function meJSON(u) {
+  return {
+    id: u.id, name: u.nickname, birth: u.birth, age: calcAge(u.birth), gender: u.gender, interestedIn: u.interested_in,
+    region: u.region, status: u.status, field: u.field, job: u.job, height: u.height, interests: JSON.parse(u.interests),
+    bio: u.bio, prompt: { q: '요즘 빠져 있는 것', a: u.prompt || '' }, photos: JSON.parse(u.photos).map(n => '/api/photos/' + n),
+    verified: u.verified_type ? { type: u.verified_type, domain: u.org_domain, at: u.verified_at } : null,
+    avoidKnown: u.same_org_ok !== 1, marketing: !!u.marketing, ads: !!u.ads, nightAds: !!u.night_ads, joinedAt: u.created_at,
+  };
+}
+// 다른 사람에게 보여 주는 정보 (생년월일·소속 도메인·본인인증 정보는 빼요)
+function personJSON(u, me) {
+  return {
+    id: u.id, name: u.nickname, age: calcAge(u.birth), gender: u.gender, region: u.region, dist: distKm(me.region, u.region),
+    status: u.status, field: u.field, job: u.job, height: u.height, interests: JSON.parse(u.interests), bio: u.bio,
+    prompt: u.prompt ? { q: '요즘 빠져 있는 것', a: u.prompt } : null, photos: JSON.parse(u.photos).map(n => '/api/photos/' + n),
+    verified: !!u.verified_type, hue: hue(u.id), emoji: u.gender === 'M' ? '🙂' : '😊',
+  };
+}
+const getUser = id => db.prepare('SELECT * FROM users WHERE id = ? AND banned = 0').get(id);
+const blockedEither = (x, y) => !!db.prepare('SELECT 1 FROM blocks WHERE (user_id = ? AND target_id = ?) OR (user_id = ? AND target_id = ?)').get(x, y, y, x);
+const getMatch = (x, y) => { const [a, b] = pair(x, y); return db.prepare('SELECT * FROM matches WHERE a = ? AND b = ?').get(a, b); };
+const prefOk = (me, u) => (me.interested_in === 'A' || me.interested_in === u.gender) && (u.interested_in === 'A' || u.interested_in === me.gender);
+
+// 추천 후보: 서로 원하는 성별, 넘기지 않음, 차단 없음, 같은 소속은 둘 다 괜찮다고 했을 때만
+function discover(me) {
+  const rows = db.prepare(`
+    SELECT u.* FROM users u
+    WHERE u.id != ? AND u.banned = 0
+      AND NOT EXISTS (SELECT 1 FROM swipes s WHERE s.user_id = ? AND s.target_id = u.id)
+      AND NOT EXISTS (SELECT 1 FROM blocks k WHERE (k.user_id = ? AND k.target_id = u.id) OR (k.user_id = u.id AND k.target_id = ?))
+    ORDER BY u.last_seen DESC LIMIT 500`).all(me.id, me.id, me.id, me.id);
+  let hiddenByMe = 0;
+  const pool = [];
+  for (const u of rows) {
+    if (!prefOk(me, u)) continue;
+    if (me.org_domain && u.org_domain === me.org_domain) {
+      if (u.same_org_ok !== 1) continue;                 // 상대가 피하고 싶다고 함
+      if (me.same_org_ok !== 1) { hiddenByMe++; continue; } // 내 설정 때문에 숨김
+    }
+    pool.push(personJSON(u, me));
+  }
+  return { pool, hiddenByMe };
+}
+
+function bootstrap(me) {
+  const swipes = {};
+  for (const s of db.prepare('SELECT target_id, action FROM swipes WHERE user_id = ?').all(me.id)) swipes[s.target_id] = s.action;
+  const blocked = db.prepare('SELECT target_id FROM blocks WHERE user_id = ?').all(me.id).map(r => r.target_id);
+  const people = {}, matches = {}, messages = {};
+  for (const m of db.prepare('SELECT * FROM matches WHERE a = ? OR b = ?').all(me.id, me.id)) {
+    const other = m.a === me.id ? m.b : m.a;
+    const u = getUser(other);
+    if (!u) continue;
+    people[other] = personJSON(u, me);
+    const myRead = m.a === me.id ? m.read_a : m.read_b;
+    const msgs = db.prepare('SELECT sender, text, at FROM messages WHERE a = ? AND b = ? ORDER BY id DESC LIMIT 200').all(m.a, m.b).reverse();
+    messages[other] = msgs.map(x => ({ from: x.sender === me.id ? 'me' : 'them', text: x.text, at: x.at }));
+    matches[other] = { at: m.created_at, unread: msgs.filter(x => x.sender !== me.id && x.at > myRead).length, seen: myRead > 0 };
+  }
+  for (const id of blocked) if (!people[id]) { const u = getUser(id); if (u) people[id] = personJSON(u, me); }
+  return { user: meJSON(me), swipes, blocked, matches, messages, people: Object.values(people), ...discover(me) };
+}
+
+/* ---------------- 실시간 (Server-Sent Events) ---------------- */
+const streams = new Map(); // userId -> Set(res)
+function push(userId, event) {
+  const set = streams.get(userId);
+  if (!set) return;
+  const data = `data: ${JSON.stringify(event)}\n\n`;
+  for (const res of set) res.write(data);
+}
+setInterval(() => { for (const set of streams.values()) for (const res of set) res.write(': ping\n\n'); }, 25e3).unref();
+
+/* ---------------- 세션 ---------------- */
+function isHttps(req) { return req.socket.encrypted || (TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https'); }
+function clientIp(req) { return (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress || ''; }
+function parseCookies(req) {
+  const o = {};
+  for (const part of String(req.headers.cookie || '').split(';')) { const i = part.indexOf('='); if (i > 0) o[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); }
+  return o;
+}
+function logAccess(req, userId, kind) {
+  db.prepare('INSERT INTO access_logs (user_id, ip, kind, at) VALUES (?, ?, ?, ?)').run(userId, clientIp(req), kind, now());
+}
+function startSession(req, res, userId) {
+  logAccess(req, userId, 'login');
+  const token = rid(32);
+  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha(token), userId, now(), now() + SESSION_DAYS * 864e5);
+  res.setHeader('Set-Cookie', `sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}`);
+}
+function endSession(req, res) {
+  const t = parseCookies(req).sid;
+  if (t) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(t));
+  res.setHeader('Set-Cookie', `sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isHttps(req) ? '; Secure' : ''}`);
+}
+function currentUser(req) {
+  const t = parseCookies(req).sid;
+  if (!t) return null;
+  const s = db.prepare('SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?').get(sha(t), now());
+  if (!s) return null;
+  const u = getUser(s.user_id);
+  if (u && (!u.last_seen || now() - u.last_seen > 60e3)) db.prepare('UPDATE users SET last_seen = ? WHERE id = ?').run(now(), u.id);
+  return u || null;
+}
+function needUser(req) { const u = currentUser(req); if (!u) throw new HttpError(401, '다시 로그인해 주세요.'); return u; }
+
+/* ---------------- 본인인증 결과 처리 ---------------- */
+// 인증사에서 받은 정보 중 생년월일·성별만 쓰고, CI는 해시로만 보관해요. 이름·전화번호는 저장하지 않아요.
+function afterIdentity(req, res, person) {
+  const ciHash = hmac('ci:' + person.ci);
+  if (db.prepare('SELECT 1 FROM banned WHERE ci_hash = ?').get(ciHash)) throw new HttpError(403, '이용이 제한된 계정이에요. 고객센터로 문의해 주세요.');
+  const age = calcAge(person.birth);
+  if (age === null) throw bad('생년월일을 확인할 수 없어요.');
+  if (age < MIN_AGE) throw new HttpError(403, `만 ${MIN_AGE}세 이상만 이용할 수 있어요.`);
+  const existing = db.prepare('SELECT * FROM users WHERE ci_hash = ?').get(ciHash);
+  if (existing) {
+    if (existing.banned) throw new HttpError(403, '이용이 제한된 계정이에요. 고객센터로 문의해 주세요.');
+    startSession(req, res, existing.id);
+    return { login: true };
+  }
+  const token = rid(24);
+  db.prepare('INSERT INTO identities (token, ci_hash, birth, gender, expires_at) VALUES (?, ?, ?, ?, ?)').run(token, ciHash, person.birth, person.gender, now() + 60 * 60e3);
+  return { login: false, token, birth: person.birth, gender: person.gender, age };
+}
+
+/* ---------------- 라우트 ---------------- */
+const routes = [];
+const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
+
+route('GET', '/api/config', () => ({
+  mode: 'server', minAge: MIN_AGE, consentVersion: CONSENT_VERSION, legal: LEGAL,
+  identity: ALLOW_DEV_IDENTITY ? { provider: 'dev' } : { provider: 'portone', storeId: env.PORTONE_STORE_ID, channelKey: env.PORTONE_CHANNEL_KEY },
+  emailDev: !mailer.configured(env) && !PROD,
+}));
+
+// 휴대폰 본인인증 — PortOne: 서버가 인증 ID를 발급하고, 끝나면 서버가 PortOne에 결과를 직접 물어봐요
+route('POST', '/api/identity/start', ({ req }) => {
+  limit('id:' + clientIp(req), 20, 3600e3);
+  const id = 'iv_' + rid(16);
+  db.prepare('INSERT INTO identity_requests (id, created_at) VALUES (?, ?)').run(id, now());
+  return { identityVerificationId: id };
+});
+route('POST', '/api/identity/complete', async ({ req, res, body }) => {
+  limit('idc:' + clientIp(req), 20, 3600e3);
+  const id = str(body.identityVerificationId, 64);
+  const r = db.prepare('SELECT * FROM identity_requests WHERE id = ? AND used = 0').get(id);
+  if (!r) throw bad('본인인증 요청을 찾을 수 없어요. 처음부터 다시 해 주세요.');
+  db.prepare('UPDATE identity_requests SET used = 1 WHERE id = ?').run(id);
+  const person = await identity.fetchPortone(env, id);
+  return afterIdentity(req, res, person);
+});
+// 개발용 본인인증 — PortOne 키가 없을 때만 열려요
+route('POST', '/api/identity/dev', ({ req, res, body }) => {
+  if (!ALLOW_DEV_IDENTITY) throw new HttpError(404, '없는 주소예요.');
+  limit('idd:' + clientIp(req), 60, 3600e3);
+  const phone = String(body.phone || '').replace(/\D/g, '');
+  if (!/^01[016789]\d{7,8}$/.test(phone)) throw bad('휴대폰 번호를 확인해 주세요.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(body.birth || '')) throw bad('생년월일을 입력해 주세요.');
+  if (!['F', 'M'].includes(body.gender)) throw bad('성별을 선택해 주세요.');
+  if (str(body.name, 20).length < 2) throw bad('이름을 입력해 주세요.');
+  return afterIdentity(req, res, { ci: 'dev:' + phone, birth: body.birth, gender: body.gender });
+});
+
+// 학교·회사 메일 인증
+route('POST', '/api/email/send', async ({ req, body }) => {
+  limit('em:' + clientIp(req), 8, 10 * 60e3);
+  const e = emailError(body.email, body.status);
+  if (e) throw bad(e);
+  const email = String(body.email).trim(), domain = email.split('@')[1].toLowerCase();
+  const code = String(crypto.randomInt(100000, 1000000)), ticket = rid(18);
+  db.prepare('INSERT INTO email_codes (ticket, status, domain, code_hash, expires_at) VALUES (?, ?, ?, ?, ?)').run(ticket, body.status, domain, hmac('mail:' + ticket + code), now() + 10 * 60e3);
+  if (mailer.configured(env)) await mailer.sendCode(env, email, code);
+  else if (PROD) throw new HttpError(503, '지금은 메일을 보낼 수 없어요. 잠시 후 다시 시도해 주세요.');
+  // 메일 주소는 저장하지 않아요 (발송에만 쓰고 버림)
+  return { ticket, devCode: mailer.configured(env) ? undefined : code };
+});
+route('POST', '/api/email/confirm', ({ body }) => {
+  const r = db.prepare('SELECT * FROM email_codes WHERE ticket = ? AND expires_at > ?').get(str(body.ticket, 40), now());
+  if (!r) throw bad('인증번호가 만료됐어요. 다시 받아 주세요.');
+  if (r.tries >= 5) throw bad('5번 틀렸어요. 메일을 다시 입력해서 새 인증번호를 받아 주세요.');
+  if (hmac('mail:' + r.ticket + String(body.code || '')) !== r.code_hash) {
+    db.prepare('UPDATE email_codes SET tries = tries + 1 WHERE ticket = ?').run(r.ticket);
+    throw bad(r.tries + 1 >= 5 ? '5번 틀렸어요. 메일을 다시 입력해서 새 인증번호를 받아 주세요.' : `인증번호가 맞지 않아요. (${r.tries + 1}/5)`);
+  }
+  db.prepare('UPDATE email_codes SET verified = 1 WHERE ticket = ?').run(r.ticket);
+  return { type: r.status, domain: r.domain, at: now() };
+});
+function takeEmailTicket(ticket, status) {
+  if (!ticket) return null;
+  const r = db.prepare('SELECT * FROM email_codes WHERE ticket = ? AND verified = 1').get(String(ticket));
+  if (!r || r.status !== status) return null;
+  db.prepare('DELETE FROM email_codes WHERE ticket = ?').run(r.ticket);
+  return r;
+}
+
+// 가입 — 본인인증 표 + 프로필 + 동의 항목
+const REQUIRED_CONSENTS = ['age', 'terms', 'privacy', 'sensitive'];
+const OPTIONAL_CONSENTS = ['marketing', 'ads', 'nightAds'];
+function recordConsents(userId, agree, items) {
+  const ins = db.prepare('INSERT INTO consents (user_id, item, version, agreed, at) VALUES (?, ?, ?, ?, ?)');
+  for (const k of items) ins.run(userId, k, CONSENT_VERSION, agree[k] ? 1 : 0, now());
+}
+route('POST', '/api/signup', ({ req, res, body }) => {
+  limit('su:' + clientIp(req), 10, 3600e3);
+  const idt = db.prepare('SELECT * FROM identities WHERE token = ? AND expires_at > ?').get(str(body.identityToken, 64), now());
+  if (!idt) throw bad('본인인증이 만료됐어요. 다시 인증해 주세요.');
+  const agree = body.agree || {};
+  for (const k of REQUIRED_CONSENTS) if (!agree[k]) throw bad('필수 항목에 모두 동의해 주세요.');
+  const p = body.profile || {};
+  const o = cleanProfile(p);
+  const photos = savePhotos(p.photos || []);
+  const mail = takeEmailTicket(body.emailTicket, o.status);
+  const id = 'u_' + rid(12), t = now();
+  tx(db, () => {
+    if (db.prepare('SELECT 1 FROM users WHERE ci_hash = ?').get(idt.ci_hash)) throw new HttpError(409, '이미 가입한 분이에요. 로그인해 주세요.');
+    db.prepare(`INSERT INTO users (id, ci_hash, birth, gender, nickname, interested_in, region, status, field, job, height, interests, bio, prompt, photos,
+      verified_type, org_domain, verified_at, same_org_ok, marketing, ads, night_ads, created_at, updated_at, last_seen)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, idt.ci_hash, idt.birth, idt.gender, o.nickname, o.interested_in, o.region, o.status, o.field, o.job, o.height, o.interests, o.bio, null, JSON.stringify(photos),
+      mail ? mail.status : null, mail ? mail.domain : null, mail ? t : null, mail && body.sameOrgOk === true ? 1 : 0,
+      agree.marketing ? 1 : 0, agree.ads ? 1 : 0, agree.ads && agree.nightAds ? 1 : 0, t, t, t);
+    recordConsents(id, agree, [...REQUIRED_CONSENTS, ...OPTIONAL_CONSENTS]);
+    db.prepare('DELETE FROM identities WHERE token = ?').run(idt.token);
+  });
+  startSession(req, res, id);
+  return bootstrap(getUser(id));
+});
+
+route('POST', '/api/logout', ({ req, res }) => { endSession(req, res); return { ok: true }; });
+route('GET', '/api/me', ({ req }) => bootstrap(needUser(req)));
+route('GET', '/api/discover', ({ req }) => discover(needUser(req)));
+
+route('PATCH', '/api/me', ({ req, body }) => {
+  const me = needUser(req);
+  const p = { ...body, _status: body.status || me.status };
+  const keys = ['nickname', 'interestedIn', 'status', 'field', 'job', 'region', 'height', 'interests', 'bio', 'prompt'].filter(k => k in body);
+  const o = cleanProfile(Object.fromEntries([...keys.map(k => [k, p[k]]), ['_status', p._status]]), { partial: true });
+  delete o._status;
+  if ('status' in o && !('field' in o)) {
+    const opts = o.status === 'student' ? SHARED.MAJOR_FIELDS : SHARED.JOB_FIELDS;
+    if (!opts.includes(me.field)) throw bad('직종(전공 계열)을 선택해 주세요.');
+  }
+  if ('status' in o && o.status !== me.status) Object.assign(o, { verified_type: null, org_domain: null, verified_at: null }); // 신분이 바뀌면 인증도 다시
+  if ('photos' in body) o.photos = JSON.stringify(savePhotos(body.photos, JSON.parse(me.photos)));
+  if ('avoidKnown' in body) o.same_org_ok = body.avoidKnown ? 0 : 1;
+  const consentChanges = {};
+  for (const [k, col] of [['marketing', 'marketing'], ['ads', 'ads'], ['nightAds', 'night_ads']]) {
+    if (k in body) { o[col] = body[k] ? 1 : 0; consentChanges[k] = !!body[k]; }
+  }
+  if ('ads' in body && !body.ads) { o.night_ads = 0; consentChanges.nightAds = false; }
+  if (o.night_ads === 1 && !(o.ads ?? me.ads)) throw bad('광고성 정보 수신에 먼저 동의해 주세요.');
+  if (!Object.keys(o).length) return bootstrap(me);
+  o.updated_at = now();
+  db.prepare(`UPDATE users SET ${Object.keys(o).map(k => k + ' = ?').join(', ')} WHERE id = ?`).run(...Object.values(o), me.id);
+  if (Object.keys(consentChanges).length) recordConsents(me.id, consentChanges, Object.keys(consentChanges));
+  return bootstrap(getUser(me.id));
+});
+route('POST', '/api/me/verify', ({ req, body }) => {
+  const me = needUser(req);
+  const mail = takeEmailTicket(body.emailTicket, me.status);
+  if (!mail) throw bad('메일 인증을 다시 해 주세요.');
+  db.prepare('UPDATE users SET verified_type = ?, org_domain = ?, verified_at = ?, same_org_ok = ?, updated_at = ? WHERE id = ?')
+    .run(mail.status, mail.domain, now(), body.sameOrgOk === true ? 1 : 0, now(), me.id);
+  return bootstrap(getUser(me.id));
+});
+// 탈퇴 — 프로필·사진·매칭·대화를 지워요. 신고 처리에 필요한 기록만 정해진 기간 보관해요(개인정보 처리방침 참고).
+route('DELETE', '/api/me', ({ req, res }) => {
+  const me = needUser(req);
+  const others = db.prepare('SELECT a, b FROM matches WHERE a = ? OR b = ?').all(me.id, me.id).map(m => (m.a === me.id ? m.b : m.a));
+  tx(db, () => {
+    db.prepare('UPDATE reports SET reporter = NULL WHERE reporter = ?').run(me.id);
+    db.prepare('UPDATE reports SET target = NULL WHERE target = ?').run(me.id);
+    db.prepare('DELETE FROM messages WHERE a = ? OR b = ?').run(me.id, me.id);
+    db.prepare('DELETE FROM users WHERE id = ?').run(me.id);
+  });
+  for (const n of JSON.parse(me.photos)) fs.rm(path.join(UPLOAD_DIR, n), { force: true }, () => {});
+  for (const o of others) push(o, { type: 'gone', id: me.id });
+  endSession(req, res);
+  return { ok: true };
+});
+
+// 좋아요 / 패스
+route('POST', '/api/swipes', ({ req, body }) => {
+  const me = needUser(req);
+  limit('sw:' + me.id, 600, 864e5);
+  const target = getUser(str(body.target, 40));
+  if (!target || target.id === me.id) throw new HttpError(404, '상대를 찾을 수 없어요.');
+  if (!['like', 'pass'].includes(body.action)) throw bad('잘못된 요청이에요.');
+  if (blockedEither(me.id, target.id)) throw new HttpError(404, '상대를 찾을 수 없어요.');
+  db.prepare('INSERT INTO swipes (user_id, target_id, action, at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, target_id) DO UPDATE SET action = excluded.action, at = excluded.at')
+    .run(me.id, target.id, body.action, now());
+  if (body.action !== 'like') return { match: false };
+  const back = db.prepare("SELECT 1 FROM swipes WHERE user_id = ? AND target_id = ? AND action = 'like'").get(target.id, me.id);
+  if (!back || !prefOk(me, target) || getMatch(me.id, target.id)) return { match: false };
+  const [a, b] = pair(me.id, target.id);
+  db.prepare('INSERT INTO matches (a, b, created_at) VALUES (?, ?, ?)').run(a, b, now());
+  push(target.id, { type: 'match', person: personJSON(me, target), at: now() });
+  return { match: true, person: personJSON(target, me) };
+});
+route('DELETE', '/api/swipes/:id', ({ req, params }) => {
+  const me = needUser(req);
+  db.prepare("DELETE FROM swipes WHERE user_id = ? AND target_id = ? AND action = 'pass'").run(me.id, params.id);
+  return discover(me);
+});
+route('POST', '/api/swipes/reset-passes', ({ req }) => {
+  const me = needUser(req);
+  db.prepare("DELETE FROM swipes WHERE user_id = ? AND action = 'pass'").run(me.id);
+  return discover(me);
+});
+
+// 매칭 · 대화
+function needMatch(me, otherId) {
+  const m = getMatch(me.id, otherId);
+  if (!m || blockedEither(me.id, otherId) || !getUser(otherId)) throw new HttpError(404, '대화를 찾을 수 없어요.');
+  return m;
+}
+route('POST', '/api/matches/:id/read', ({ req, params }) => {
+  const me = needUser(req);
+  const m = needMatch(me, params.id);
+  db.prepare(`UPDATE matches SET ${m.a === me.id ? 'read_a' : 'read_b'} = ? WHERE a = ? AND b = ?`).run(now(), m.a, m.b);
+  return { ok: true };
+});
+route('POST', '/api/matches/:id/messages', ({ req, params, body }) => {
+  const me = needUser(req);
+  limit('msg:' + me.id, 40, 60e3);
+  const m = needMatch(me, params.id);
+  const text = str(body.text, 500);
+  if (!text) throw bad('메시지를 입력해 주세요.');
+  const at = now();
+  db.prepare('INSERT INTO messages (a, b, sender, text, at) VALUES (?, ?, ?, ?, ?)').run(m.a, m.b, me.id, text, at);
+  db.prepare(`UPDATE matches SET ${m.a === me.id ? 'read_a' : 'read_b'} = ? WHERE a = ? AND b = ?`).run(at, m.a, m.b);
+  push(params.id, { type: 'message', with: me.id, message: { from: 'them', text, at } });
+  return { message: { from: 'me', text, at } };
+});
+route('DELETE', '/api/matches/:id', ({ req, params }) => {
+  const me = needUser(req);
+  const m = getMatch(me.id, params.id);
+  if (m) db.prepare('DELETE FROM matches WHERE a = ? AND b = ?').run(m.a, m.b);
+  push(params.id, { type: 'gone', id: me.id });
+  return { ok: true };
+});
+
+// 차단 · 신고
+route('POST', '/api/blocks/:id', ({ req, params }) => {
+  const me = needUser(req);
+  if (!getUser(params.id) || params.id === me.id) throw new HttpError(404, '상대를 찾을 수 없어요.');
+  db.prepare('INSERT OR IGNORE INTO blocks (user_id, target_id, at) VALUES (?, ?, ?)').run(me.id, params.id, now());
+  push(params.id, { type: 'gone', id: me.id });
+  return { ok: true };
+});
+route('DELETE', '/api/blocks/:id', ({ req, params }) => {
+  const me = needUser(req);
+  db.prepare('DELETE FROM blocks WHERE user_id = ? AND target_id = ?').run(me.id, params.id);
+  return { ok: true };
+});
+const REPORT_REASONS = ['부적절한 사진', '돈을 요구하거나 사기로 의심돼요', '욕설·괴롭힘·성희롱', '미성년자로 보여요', '다른 사람을 사칭해요', '기타'];
+route('POST', '/api/reports', ({ req, body }) => {
+  const me = needUser(req);
+  limit('rp:' + me.id, 20, 864e5);
+  const target = db.prepare('SELECT * FROM users WHERE id = ?').get(str(body.target, 40));
+  if (!target || target.id === me.id) throw new HttpError(404, '상대를 찾을 수 없어요.');
+  if (!REPORT_REASONS.includes(body.reason)) throw bad('신고 사유를 선택해 주세요.');
+  const [a, b] = pair(me.id, target.id);
+  const msgs = db.prepare('SELECT sender, text, at FROM messages WHERE a = ? AND b = ? ORDER BY id DESC LIMIT 50').all(a, b).reverse()
+    .map(x => ({ from: x.sender === me.id ? 'reporter' : 'target', text: x.text, at: x.at }));
+  const snapshot = { profile: { nickname: target.nickname, bio: target.bio, job: target.job, photos: JSON.parse(target.photos) }, messages: msgs };
+  db.prepare('INSERT INTO reports (reporter, target, target_ci_hash, reason, detail, snapshot, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(me.id, target.id, target.ci_hash, body.reason, str(body.detail, 500), JSON.stringify(snapshot), now());
+  db.prepare('INSERT OR IGNORE INTO blocks (user_id, target_id, at) VALUES (?, ?, ?)').run(me.id, target.id, now());
+  push(target.id, { type: 'gone', id: me.id });
+  return { ok: true };
+});
+
+// 운영자용 — 신고 확인과 이용 제한 (ADMIN_TOKEN 이 있을 때만)
+function needAdmin(req) {
+  const t = String(req.headers.authorization || '').replace(/^Bearer /, '');
+  if (!env.ADMIN_TOKEN || env.ADMIN_TOKEN.length < 24 || !crypto.timingSafeEqual(Buffer.from(sha(t)), Buffer.from(sha(env.ADMIN_TOKEN)))) throw new HttpError(404, '없는 주소예요.');
+}
+route('GET', '/api/admin/reports', ({ req, url }) => {
+  needAdmin(req);
+  const st = url.searchParams.get('status') || 'open';
+  return db.prepare('SELECT id, target, reason, detail, snapshot, status, at FROM reports WHERE status = ? ORDER BY id DESC LIMIT 100').all(st)
+    .map(r => ({ ...r, snapshot: JSON.parse(r.snapshot) }));
+});
+route('POST', '/api/admin/reports/:id', ({ req, params, body }) => {
+  needAdmin(req);
+  const r = db.prepare('SELECT * FROM reports WHERE id = ?').get(+params.id);
+  if (!r) throw new HttpError(404, '신고를 찾을 수 없어요.');
+  if (body.action === 'ban') {
+    tx(db, () => {
+      db.prepare('INSERT OR REPLACE INTO banned (ci_hash, reason, at) VALUES (?, ?, ?)').run(r.target_ci_hash, str(body.reason, 200) || r.reason, now());
+      if (r.target) {
+        db.prepare('UPDATE users SET banned = 1 WHERE id = ?').run(r.target);
+        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(r.target);
+      }
+      db.prepare("UPDATE reports SET status = 'banned', handled_at = ? WHERE target_ci_hash = ? AND status = 'open'").run(now(), r.target_ci_hash);
+    });
+  } else db.prepare("UPDATE reports SET status = 'dismissed', handled_at = ? WHERE id = ?").run(now(), r.id);
+  return { ok: true };
+});
+
+/* ---------------- HTTP 서버 ---------------- */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.md': 'text/plain; charset=utf-8' };
+function securityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Permissions-Policy', 'geolocation=(), camera=(), microphone=()');
+  // PortOne 본인인증 창(팝업·iframe)은 인증사 도메인에서 열려서 frame-src 를 https: 로 열어 둬요
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.portone.io; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://*.portone.io; frame-src https:; form-action 'self' https:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'");
+}
+function sendJSON(res, status, obj) {
+  const s = JSON.stringify(obj ?? {});
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(s);
+}
+function readBody(req, max = 6 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', c => { size += c.length; if (size > max) { reject(new HttpError(413, '보내는 내용이 너무 커요. 사진 크기를 줄여 주세요.')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(bad('요청 형식이 올바르지 않아요.')); }
+    });
+    req.on('error', reject);
+  });
+}
+function serveStatic(req, res, pathname) {
+  let file = path.normalize(path.join(SITE_DIR, decodeURIComponent(pathname)));
+  if (!file.startsWith(SITE_DIR)) { res.writeHead(403); return res.end(); }
+  if (pathname === '/' || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(SITE_DIR, 'index.html');
+  const ext = path.extname(file);
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=300' });
+  fs.createReadStream(file).pipe(res);
+}
+
+const server = http.createServer(async (req, res) => {
+  securityHeaders(res);
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+  try {
+    if (!p.startsWith('/api/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+      return serveStatic(req, res, p);
+    }
+    // 다른 사이트에서 보낸 요청 막기 (CSRF)
+    if (req.method !== 'GET') {
+      const origin = req.headers.origin;
+      if (origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, '허용되지 않은 요청이에요.');
+      if (!String(req.headers['content-type'] || '').startsWith('application/json') && req.method !== 'DELETE') throw bad('요청 형식이 올바르지 않아요.');
+    }
+    // 사진은 로그인한 사람만 볼 수 있어요
+    const ph = /^\/api\/photos\/([A-Za-z0-9_-]+\.jpg)$/.exec(p);
+    if (ph && req.method === 'GET') {
+      needUser(req);
+      const f = path.join(UPLOAD_DIR, ph[1]);
+      if (!fs.existsSync(f)) throw new HttpError(404, '사진이 없어요.');
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
+      return fs.createReadStream(f).pipe(res);
+    }
+    if (p === '/api/events' && req.method === 'GET') {
+      const me = needUser(req);
+      logAccess(req, me.id, 'connect');
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+      res.write('retry: 3000\n\n');
+      if (!streams.has(me.id)) streams.set(me.id, new Set());
+      streams.get(me.id).add(res);
+      req.on('close', () => { const s = streams.get(me.id); if (s) { s.delete(res); if (!s.size) streams.delete(me.id); } });
+      return;
+    }
+    for (const r of routes) {
+      if (r.method !== req.method) continue;
+      const m = r.re.exec(p);
+      if (!m) continue;
+      const body = req.method === 'GET' ? {} : await readBody(req);
+      const out = await r.fn({ req, res, body, url, params: m.groups || {} });
+      return sendJSON(res, 200, out);
+    }
+    throw new HttpError(404, '없는 주소예요.');
+  } catch (e) {
+    if (!(e instanceof HttpError)) console.error(e);
+    if (res.headersSent) return res.end();
+    sendJSON(res, e.status || 500, { error: e instanceof HttpError ? e.message : '서버에 문제가 생겼어요. 잠시 후 다시 시도해 주세요.' });
+  }
+});
+
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`설렘 서버가 켜졌어요 → http://localhost:${PORT}`);
+    console.log(`  본인인증: ${ALLOW_DEV_IDENTITY ? '개발용(실제 인증 아님)' : 'PortOne'} · 메일: ${mailer.configured(env) ? 'SMTP' : '개발용(화면에 인증번호 표시)'} · 데이터: ${DATA_DIR}`);
+  });
+}
+module.exports = { server, db };

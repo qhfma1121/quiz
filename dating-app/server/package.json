@@ -1,0 +1,15 @@
+{
+  "name": "seollem-server",
+  "private": true,
+  "version": "0.1.0",
+  "description": "설렘 소개팅 서비스 서버",
+  "main": "server.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "optionalDependencies": {
+    "nodemailer": "^6.9.16"
+  }
+}

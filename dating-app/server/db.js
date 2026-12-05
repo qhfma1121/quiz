@@ -1,0 +1,144 @@
+'use strict';
+// SQLite 데이터베이스 (Node 22 내장 node:sqlite, 별도 설치 없음)
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+
+function open(dataDir) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const db = new DatabaseSync(path.join(dataDir, 'seollem.db'));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 3000;
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      ci_hash TEXT UNIQUE,              -- 본인인증 CI를 서버 비밀키로 HMAC 한 값 (원본 CI·이름·전화번호는 저장하지 않음)
+      birth TEXT NOT NULL,              -- 본인인증에서 받은 생년월일
+      gender TEXT NOT NULL,             -- 본인인증에서 받은 성별 F/M
+      nickname TEXT NOT NULL,
+      interested_in TEXT NOT NULL,
+      region TEXT NOT NULL,
+      status TEXT NOT NULL,             -- student / worker / other
+      field TEXT NOT NULL,
+      job TEXT NOT NULL,
+      height INTEGER,
+      interests TEXT NOT NULL,          -- JSON 배열
+      bio TEXT NOT NULL,
+      prompt TEXT,
+      photos TEXT NOT NULL DEFAULT '[]',-- JSON 배열(파일 이름)
+      verified_type TEXT,               -- student / worker
+      org_domain TEXT,                  -- 인증한 메일 도메인 (화면에 공개하지 않음)
+      verified_at INTEGER,
+      same_org_ok INTEGER,              -- 1 괜찮아요 / 0 피하고 싶어요
+      marketing INTEGER NOT NULL DEFAULT 0,
+      ads INTEGER NOT NULL DEFAULT 0,
+      night_ads INTEGER NOT NULL DEFAULT 0,
+      banned INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      last_seen INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS consents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,            -- 탈퇴 후에도 동의 사실 입증을 위해 3년 보관 (외래키 없음)
+      item TEXT NOT NULL,
+      version TEXT NOT NULL,
+      agreed INTEGER NOT NULL,
+      at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS identity_requests (
+      id TEXT PRIMARY KEY,              -- PortOne identityVerificationId (서버가 발급)
+      created_at INTEGER NOT NULL,
+      used INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS identities (
+      token TEXT PRIMARY KEY,           -- 본인인증을 마친 뒤 가입을 끝낼 때까지 쓰는 임시 표
+      ci_hash TEXT NOT NULL,
+      birth TEXT NOT NULL,
+      gender TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS email_codes (
+      ticket TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      domain TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      tries INTEGER NOT NULL DEFAULT 0,
+      verified INTEGER NOT NULL DEFAULT 0,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS swipes (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      action TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, target_id)
+    );
+    CREATE TABLE IF NOT EXISTS matches (
+      a TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      b TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      read_a INTEGER NOT NULL DEFAULT 0,
+      read_b INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (a, b)
+    );
+    CREATE TABLE IF NOT EXISTS messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      a TEXT NOT NULL,
+      b TEXT NOT NULL,
+      sender TEXT NOT NULL,
+      text TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      FOREIGN KEY (a, b) REFERENCES matches(a, b) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS messages_pair ON messages(a, b, at);
+    CREATE TABLE IF NOT EXISTS blocks (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      target_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, target_id)
+    );
+    CREATE TABLE IF NOT EXISTS reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reporter TEXT,                    -- 탈퇴하면 NULL
+      target TEXT,
+      target_ci_hash TEXT,              -- 상대가 탈퇴해도 제재할 수 있게 보관
+      reason TEXT NOT NULL,
+      detail TEXT NOT NULL,
+      snapshot TEXT NOT NULL,           -- 신고 시점의 최근 대화(최대 50개)와 프로필
+      status TEXT NOT NULL DEFAULT 'open',
+      at INTEGER NOT NULL,
+      handled_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS access_logs ( -- 통신비밀보호법: 접속 기록 3개월 보관
+      user_id TEXT NOT NULL,
+      ip TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS access_logs_at ON access_logs(at);
+    CREATE TABLE IF NOT EXISTS banned (
+      ci_hash TEXT PRIMARY KEY,
+      reason TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
+  `);
+  return db;
+}
+
+// 간단한 트랜잭션 도우미
+function tx(db, fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try { const r = fn(); db.exec('COMMIT'); return r; }
+  catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+module.exports = { open, tx };

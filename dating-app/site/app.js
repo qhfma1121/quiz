@@ -1,7 +1,12 @@
 'use strict';
-/* 설렘 — 소개팅 웹앱 프로토타입. 모든 데이터는 이 브라우저에만 저장돼요. */
+/*
+ * 설렘 — 소개팅 웹앱
+ * - 서버(server/server.js)로 열면 '서버 모드': 실제 가입·본인인증·매칭·채팅
+ * - 파일로 바로 열면 '체험판': 예시 프로필로 동작하고 모든 데이터는 이 브라우저에만 저장
+ */
 
-const STORE_KEY = 'seollem:v1';
+const STORE_KEY = 'seollem:v1';          // 체험판 저장소
+const SERVER_KEY = 'seollem:server:v1';  // 서버 모드에서 이 기기에만 두는 설정(테마·필터·가입 중 입력값)
 const MIN_AGE = 19;
 const $app = document.getElementById('app');
 
@@ -33,11 +38,28 @@ function load() {
     return s;
   } catch { return null; }
 }
-let state = load() || defaultState();
+let state = defaultState();
+let SERVER = null;              // 서버 설정 (/api/config). null 이면 체험판
+let POOL = [];                  // 서버가 준 추천 후보
+let HIDDEN_ORG = 0;             // 내 설정 때문에 숨겨진 같은 학교·회사 사람 수 (서버 계산)
+const DEMO_PROFILES = PROFILES.slice();
+function loadPrefs() {
+  const s = defaultState();
+  try {
+    const p = JSON.parse(localStorage.getItem(SERVER_KEY) || '{}');
+    for (const k of ['settings', 'filters', 'tipClosed', 'draft', 'lastPass']) if (k in p) s[k] = p[k];
+    s.filters = Object.assign(defaultState().filters, s.filters);
+  } catch {}
+  return s;
+}
 let storageWarned = false;
 function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
-  catch {
+  try {
+    if (SERVER) {
+      const { settings, filters, tipClosed, draft, lastPass } = state;
+      localStorage.setItem(SERVER_KEY, JSON.stringify({ settings, filters, tipClosed, draft, lastPass }));
+    } else localStorage.setItem(STORE_KEY, JSON.stringify(state));
+  } catch {
     if (!storageWarned) { storageWarned = true; toast('저장 공간이 부족해요. 사진 수를 줄여 주세요.'); }
   }
 }
@@ -57,7 +79,7 @@ function calcAge(birth) {
   if (m < 0 || (m === 0 && now.getDate() < b.getDate())) age--;
   return age;
 }
-function distText(km) { return km < 1 ? '1km 이내' : km >= 100 ? `${Math.round(km / 10) * 10}km` : `${km}km`; }
+function distText(km) { if (km == null) return ''; return km < 1 ? '1km 이내' : km >= 100 ? `${Math.round(km / 10) * 10}km` : `${km}km`; }
 function timeText(ts) {
   const d = new Date(ts), now = new Date();
   const sameDay = d.toDateString() === now.toDateString();
@@ -67,7 +89,7 @@ function timeText(ts) {
 function avatarStyle(p) { return `background: linear-gradient(135deg, hsl(${p.hue} 75% 72%), hsl(${(p.hue + 40) % 360} 70% 58%));`; }
 function avatar(p, cls = '') {
   const photo = p.photos && p.photos[0];
-  return `<div class="av-c ${cls}" style="${avatarStyle(p)}" aria-hidden="true">${photo ? `<img src="${photo}" alt="">` : esc(p.emoji)}</div>`;
+  return `<div class="av-c ${cls}" style="${avatarStyle(p)}" aria-hidden="true">${photo ? `<img src="${esc(photo)}" alt="">` : esc(p.emoji)}</div>`;
 }
 function meAsProfile() {
   const u = state.user;
@@ -103,6 +125,173 @@ function badges(p, cls = '') {
 }
 const vcheck = p => (p.verified ? ' <span class="vcheck" title="인증된 사용자" aria-label="인증됨">✓</span>' : '');
 function genderLabel(g) { return { M: '남성', F: '여성', X: '기타' }[g] || ''; }
+const today = () => new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
+const legalInfo = () => (SERVER && SERVER.legal) || {};
+
+/* ---------------- 서버 연결 ---------------- */
+async function api(method, url, body) {
+  let r;
+  try {
+    r = await fetch(url, { method, credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  } catch { throw new Error('인터넷 연결을 확인해 주세요.'); }
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && state.user) signedOut('다시 로그인해 주세요.');
+  if (!r.ok) throw Object.assign(new Error(data.error || '문제가 생겼어요. 잠시 후 다시 시도해 주세요.'), { status: r.status });
+  return data;
+}
+// 실패하면 알림을 띄우고 null 을 돌려줘요
+async function act(fn) { try { return await fn(); } catch (e) { toast(e.message); return null; } }
+function upsertPeople(list) {
+  for (const p of list || []) { const i = PROFILES.findIndex(x => x.id === p.id); if (i >= 0) PROFILES[i] = p; else PROFILES.push(p); }
+}
+function applyServer(d) {
+  if (!d) return;
+  if (d.user) state.user = d.user;
+  if (d.swipes) state.swiped = d.swipes;
+  if (d.matches) state.matches = d.matches;
+  if (d.messages) state.messages = d.messages;
+  if (d.blocked) state.blocked = d.blocked;
+  if (d.people) upsertPeople(d.people);
+  if (d.pool) { POOL = d.pool; upsertPeople(d.pool); }
+  if ('hiddenByMe' in d) HIDDEN_ORG = d.hiddenByMe;
+}
+function resetLocal() {
+  const keep = { settings: state.settings, filters: state.filters };
+  state = Object.assign(defaultState(), keep);
+  POOL = []; HIDDEN_ORG = 0;
+  if (SERVER) PROFILES.length = 0;
+}
+function signedOut(msg) {
+  stopEvents(); resetLocal(); save();
+  go(''); if (msg) toast(msg);
+}
+async function refreshAll() {
+  const d = await api('GET', '/api/me').catch(() => null);
+  if (d) { applyServer(d); liveRefresh(); }
+}
+// 실시간 소식 (새 메시지·매칭·대화 종료)
+let events = null, eventsBroken = false, chatRedraw = null;
+function startEvents() {
+  if (!SERVER || events || !state.user) return;
+  events = new EventSource('/api/events');
+  events.onmessage = e => { try { onServerEvent(JSON.parse(e.data)); } catch {} };
+  events.onerror = () => { eventsBroken = true; };
+  events.onopen = () => { if (eventsBroken) { eventsBroken = false; refreshAll(); } }; // 끊긴 동안 놓친 소식 다시 받기
+}
+function stopEvents() { if (events) { events.close(); events = null; } }
+function onServerEvent(ev) {
+  if (!state.user) return;
+  if (ev.type === 'message') {
+    const id = ev.with;
+    if (!state.matches[id]) return refreshAll();
+    (state.messages[id] || (state.messages[id] = [])).push(ev.message);
+    if (chatRedraw && chatRedraw.id === id) { chatRedraw.draw(); api('POST', `/api/matches/${id}/read`, {}).catch(() => {}); }
+    else { state.matches[id].unread = (state.matches[id].unread || 0) + 1; liveRefresh(); toast(`${(byId(id) || {}).name || '상대'}님이 메시지를 보냈어요.`, { label: '보기', run: () => go('chat/' + id) }); }
+  } else if (ev.type === 'match') {
+    upsertPeople([ev.person]);
+    state.matches[ev.person.id] = { at: ev.at, unread: 0 };
+    liveRefresh();
+    toast(`새 매칭! ${ev.person.name}님과 서로 좋아요를 눌렀어요.`, { label: '대화하기', run: () => go('chat/' + ev.person.id) });
+  } else if (ev.type === 'gone') {
+    delete state.matches[ev.id]; delete state.messages[ev.id];
+    POOL = POOL.filter(p => p.id !== ev.id);
+    if (chatRedraw && chatRedraw.id === ev.id) { go('matches'); toast('더 이상 이 대화를 이어갈 수 없어요.'); }
+    else liveRefresh();
+  }
+}
+// 보고 있는 화면을 흐트러뜨리지 않고 새 소식만 반영
+function liveRefresh() {
+  const page = location.hash.replace(/^#\/?/, '').split('/')[0];
+  if (page === 'matches' && !document.querySelector('.overlay')) return renderMatches();
+  const t = document.querySelector('.tabbar');
+  if (t) { const cur = t.querySelector('[aria-current]'); t.outerHTML = tabbar(cur ? cur.getAttribute('href').slice(2) : ''); }
+}
+
+/* ---------------- 휴대폰 본인인증 ---------------- */
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error('본인인증 창을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.'));
+    document.head.appendChild(s);
+  });
+}
+async function portoneIdentity() {
+  const { identityVerificationId } = await api('POST', '/api/identity/start', {});
+  if (!window.PortOne) await loadScript('https://cdn.portone.io/v2/browser-sdk.js');
+  // 모바일은 인증 후 이 주소로 돌아와요 (handleIdentityRedirect)
+  const resp = await window.PortOne.requestIdentityVerification({
+    storeId: SERVER.identity.storeId, channelKey: SERVER.identity.channelKey, identityVerificationId,
+    redirectUrl: location.origin + location.pathname,
+  });
+  if (!resp || resp.code) throw new Error((resp && resp.message) || '본인인증을 마치지 못했어요.');
+  return api('POST', '/api/identity/complete', { identityVerificationId });
+}
+async function handleIdentityRedirect() {
+  const q = new URLSearchParams(location.search);
+  const id = q.get('identityVerificationId');
+  if (!id) return;
+  history.replaceState(null, '', location.pathname + (location.hash || '#/signup'));
+  if (q.get('code')) { setTimeout(() => toast(q.get('message') || '본인인증을 마치지 못했어요.'), 300); return; }
+  const r = await act(() => api('POST', '/api/identity/complete', { identityVerificationId: id }));
+  if (r) await identityResult(r);
+}
+// 본인인증 결과: 이미 가입한 사람이면 로그인, 아니면 가입을 이어가요
+async function identityResult(r) {
+  if (r.login) {
+    applyServer(await api('GET', '/api/me')); startEvents();
+    state.draft = null; obStep = 0; save();
+    go('discover'); setTimeout(() => toast('이미 가입한 계정이 있어서 로그인했어요.'), 300);
+    return;
+  }
+  const d = draft();
+  Object.assign(d, { identity: { token: r.token, birth: r.birth, gender: r.gender, age: r.age }, birth: r.birth, gender: r.gender });
+  save();
+  const agreed = CONSENTS.every(c => !c.required || d.agree[c.key]);
+  obStep = agreed ? STEPS.indexOf('basic') : 0;
+  if (location.hash === '#/signup') renderSignup(); else go('signup');
+}
+function identityHTML() {
+  if (SERVER && SERVER.identity.provider === 'portone') {
+    return `<div class="card-box"><p class="sub" style="margin:0 0 12px">통신사 본인인증 창이 열려요. 이름과 휴대폰 번호는 인증에만 쓰고 저장하지 않아요. 생년월일과 성별만 받아서 나이 확인과 추천에 써요.</p>
+      <button class="btn btn-primary btn-block" type="button" id="idv">휴대폰 본인인증하기</button></div>`;
+  }
+  const max = new Date(); max.setFullYear(max.getFullYear() - MIN_AGE);
+  return `<p class="notice">${SERVER ? '개발 모드예요. 실제 통신사 인증 대신 입력한 정보로 인증해요. (PortOne 키를 넣으면 실제 본인인증으로 바뀌어요)' : '체험판이라 실제 통신사 인증 대신 입력한 정보로 인증한 것처럼 처리해요.'}</p>
+    <div class="field"><label for="id-name">이름</label><input class="input" id="id-name" maxlength="20" autocomplete="name" placeholder="실명"></div>
+    <div class="field"><label for="id-phone">휴대폰 번호</label><input class="input" id="id-phone" inputmode="tel" autocomplete="tel" maxlength="13" placeholder="010-1234-5678"></div>
+    <div class="field"><label for="id-birth">생년월일</label><input class="input" id="id-birth" type="date" max="${max.toISOString().slice(0, 10)}" min="1925-01-01"></div>
+    <div class="field" role="radiogroup" aria-labelledby="lb-idg"><span class="label" id="lb-idg">성별</span><div class="seg">
+      <input type="radio" name="idg" id="idg-F" value="F"><label for="idg-F">여성</label><input type="radio" name="idg" id="idg-M" value="M"><label for="idg-M">남성</label></div></div>
+    <div class="error" id="id-err" role="alert"></div>
+    <button class="btn btn-primary btn-block" type="button" id="idv">인증하기</button>`;
+}
+function bindIdentity(root, onResult) {
+  const btn = root.querySelector('#idv');
+  if (!btn) return;
+  btn.onclick = async () => {
+    const err = root.querySelector('#id-err');
+    btn.classList.add('pending'); btn.disabled = true;
+    try {
+      if (SERVER && SERVER.identity.provider === 'portone') return await onResult(await portoneIdentity());
+      const v = id => root.querySelector(id).value.trim();
+      const g = root.querySelector('input[name=idg]:checked');
+      const body = { name: v('#id-name'), phone: v('#id-phone'), birth: v('#id-birth'), gender: g ? g.value : '' };
+      const age = calcAge(body.birth);
+      const e = body.name.length < 2 ? '이름을 입력해 주세요.' : !/^01[016789]\d{7,8}$/.test(body.phone.replace(/\D/g, '')) ? '휴대폰 번호를 확인해 주세요.'
+        : age === null ? '생년월일을 입력해 주세요.' : age < MIN_AGE ? `만 ${MIN_AGE}세 이상만 이용할 수 있어요.` : !body.gender ? '성별을 선택해 주세요.' : '';
+      if (e) { err.textContent = e; return; }
+      if (SERVER) return await onResult(await api('POST', '/api/identity/dev', body));
+      await onResult({ login: false, token: 'demo', birth: body.birth, gender: body.gender, age });
+    } catch (e) { if (err) err.textContent = e.message; else toast(e.message); }
+    finally { if (btn.isConnected) { btn.classList.remove('pending'); btn.disabled = false; } }
+  };
+}
+function openLegal(key) {
+  const doc = LEGAL_DOCS[key];
+  const s = openSheet(`<h2>${esc(doc.title)}</h2><div class="legal-body">${legalHTML(key, legalInfo())}</div>
+    <div class="sheet-actions"><button class="btn btn-primary" type="button" id="lg-ok">확인</button></div>`, { label: doc.title });
+  s.querySelector('#lg-ok').onclick = closeSheet;
+}
 
 /* ---------------- 토스트 ---------------- */
 let toastTimer, toastAt = 0;
@@ -178,19 +367,23 @@ function route() {
   closeSheet();
   clearToast(false);
   clearTimeout(replyTimer);
+  chatRedraw = null;
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const page = parts[0] || '';
   const arg = decodeURIComponent(parts[1] || '');
   document.onkeydown = null;
   if (APP_PAGES.includes(page) && !state.user) { go('signup'); return; }
-  if (page === 'signup' && state.user) { go('discover'); return; }
-  document.body.classList.toggle('in-app', APP_PAGES.includes(page) || page === 'signup');
+  if ((page === 'signup' || page === 'login') && state.user) { go('discover'); return; }
+  if (page === 'login' && !SERVER) { go('signup'); return; }
+  document.body.classList.toggle('in-app', APP_PAGES.includes(page) || page === 'signup' || page === 'login');
   window.scrollTo(0, 0);
   switch (page) {
     case '': return renderLanding();
     case 'terms': return renderDoc('terms');
     case 'privacy': return renderDoc('privacy');
+    case 'legal': return LEGAL_DOCS[arg] ? renderDoc(arg) : renderNotFound();
     case 'signup': return renderSignup();
+    case 'login': return renderLogin();
     case 'discover': return renderDiscover();
     case 'matches': return renderMatches();
     case 'chat': return renderChat(arg);
@@ -203,7 +396,7 @@ function route() {
 window.addEventListener('hashchange', route);
 // 다른 탭에서 가입·탈퇴하면 이 탭도 맞춰서 갱신
 window.addEventListener('storage', e => {
-  if (e.key !== STORE_KEY) return;
+  if (SERVER || e.key !== STORE_KEY) return;
   state = load() || defaultState();
   applyTheme();
   if (!location.hash.startsWith('#/chat/') && !location.hash.startsWith('#/edit') && !location.hash.startsWith('#/signup')) route();
@@ -245,12 +438,12 @@ function shell({ title, right = '', body, active, back }) {
 /* ================= 랜딩 ================= */
 function renderLanding() {
   setTitle('');
-  const p1 = PROFILES[0], p2 = PROFILES[8];
+  const p1 = DEMO_PROFILES[0];
   const started = !!state.user;
   $app.innerHTML = `<div class="landing">
     <nav class="l-nav" aria-label="사이트 메뉴">
       <a class="logo" href="#/">설렘<span aria-hidden="true"> 💗</span></a>
-      <a class="btn btn-primary" href="#/${started ? 'discover' : 'signup'}">${started ? '앱 열기' : '시작하기'}</a>
+      <span style="display:flex;gap:8px">${SERVER && !started ? '<a class="btn btn-ghost" href="#/login">로그인</a>' : ''}<a class="btn btn-primary" href="#/${started ? 'discover' : 'signup'}">${started ? '앱 열기' : '시작하기'}</a></span>
     </nav>
     <main>
       <section class="hero">
@@ -261,7 +454,7 @@ function renderLanding() {
             <a class="btn btn-primary" href="#/${started ? 'discover' : 'signup'}">${started ? '이어서 둘러보기' : '무료로 시작하기'}</a>
             <a class="btn btn-ghost" href="#how">어떻게 만나나요?</a>
           </div>
-          <p class="hero-note">만 19세 이상 · 대학생·직장인 인증 · 체험판은 예시 프로필로 동작해요</p>
+          <p class="hero-note"><span class="age19" aria-label="19세 이용불가">19</span> 만 19세 이상 · 휴대폰 본인인증 · 대학생·직장인 인증${SERVER ? '' : ' · 체험판은 예시 프로필로 동작해요'}</p>
         </div>
         <div class="phone" aria-hidden="true">
           <div class="mini-card" style="${avatarStyle(p1)}">
@@ -308,7 +501,8 @@ function renderLanding() {
           <details><summary>불쾌한 메시지를 받았어요.</summary><p>대화창 오른쪽 위 메뉴(⋯)에서 신고하면 그 사람은 자동으로 차단돼요. 운영팀이 내용을 확인해 조치해요.</p></details>
           <details><summary>회사나 학교 이름이 공개되나요?</summary><p>아니요. 인증할 때만 메일을 확인하고, 다른 사람에게는 '대학생 인증', '직장인 인증' 배지와 직종(전공 계열)만 보여요. 메일 주소도 인증 후에 지워요.</p></details>
           <details><summary>인증을 꼭 해야 하나요?</summary><p>아니요, 선택이에요. 다만 인증하면 '인증된 사람만 보기'를 켠 분에게도 보이고, 같은 회사·학교 사람을 만날지 피할지 고를 수 있어요. 프리랜서·자영업·취업 준비 중인 분은 정식 버전에서 다른 방법으로 인증할 수 있어요.</p></details>
-          <details><summary>내 정보는 어디에 저장되나요?</summary><p>지금 체험판은 입력한 모든 정보가 이 기기의 브라우저에만 저장되고 어디에도 전송되지 않아요. 설정에서 언제든 모두 지울 수 있어요.</p></details>
+          <details><summary>내 정보는 어디에 저장되나요?</summary><p>${SERVER ? '프로필과 대화는 암호화된 연결로 설렘 서버에 저장돼요. 휴대폰 번호와 이름은 저장하지 않고, 탈퇴하면 바로 지워져요. 자세한 내용은 개인정보 처리방침을 확인해 주세요.' : '지금 체험판은 입력한 모든 정보가 이 기기의 브라우저에만 저장되고 어디에도 전송되지 않아요. 설정에서 언제든 모두 지울 수 있어요.'}</p></details>
+          <details><summary>왜 휴대폰 본인인증을 하나요?</summary><p>만 19세 이상인지 확인하고, 한 사람이 여러 계정을 만들거나 이용이 제한된 사람이 다시 가입하는 것을 막기 위해서예요. 이름과 휴대폰 번호는 저장하지 않고 생년월일과 성별만 받아요.</p></details>
         </div>
       </section>
 
@@ -319,31 +513,44 @@ function renderLanding() {
       </section>
     </main>
     <footer class="footer">
-      <span>© 2026 설렘 (프로토타입)</span>
-      <span><a href="#/terms">이용약관</a> · <a href="#/privacy">개인정보 처리방침</a></span>
+      <span>© 2026 ${esc(legalInfo().company || '설렘')}${SERVER ? '' : ' (체험판)'}</span>
+      <span><a href="#/terms">이용약관</a> · <a href="#/privacy"><strong>개인정보 처리방침</strong></a></span>
+      ${legalInfo().company ? `<span class="biz">${esc(legalInfo().company)}${legalInfo().ceo ? ' · 대표 ' + esc(legalInfo().ceo) : ''}${legalInfo().bizNo ? ' · 사업자등록번호 ' + esc(legalInfo().bizNo) : ''}${legalInfo().address ? ' · ' + esc(legalInfo().address) : ''}${legalInfo().email ? ' · ' + esc(legalInfo().email) : ''}</span>` : ''}
+      <p class="youth"><span class="age19" aria-hidden="true">19</span>${YOUTH_NOTICE}</p>
     </footer>
   </div>`;
   // 페이지 안 앵커가 해시 라우터와 부딪히지 않게 처리
   $app.querySelector('a[href="#how"]').onclick = e => { e.preventDefault(); document.getElementById('how').scrollIntoView({ behavior: 'smooth' }); };
 }
 
-function renderDoc(kind) {
-  const isTerms = kind === 'terms';
-  setTitle(isTerms ? '이용약관' : '개인정보 처리방침');
-  $app.innerHTML = `<div class="landing"><nav class="l-nav"><a class="logo" href="#/">설렘<span aria-hidden="true"> 💗</span></a><a class="btn btn-ghost" href="#/">홈으로</a></nav>
+function renderDoc(key) {
+  const doc = LEGAL_DOCS[key];
+  setTitle(doc.title);
+  const others = [['terms', '이용약관'], ['privacy', '개인정보 처리방침'], ['consent-privacy', '개인정보 수집·이용 동의'], ['consent-sensitive', '민감정보 처리 동의'], ['consent-marketing', '마케팅 활용 동의'], ['consent-ads', '광고성 정보 수신 동의']];
+  $app.innerHTML = `<div class="landing"><nav class="l-nav"><a class="logo" href="#/">설렘<span aria-hidden="true"> 💗</span></a><button class="btn btn-ghost" type="button" id="doc-back">돌아가기</button></nav>
   <main class="doc-page">
-    <h1>${isTerms ? '이용약관' : '개인정보 처리방침'}</h1>
-    <p class="notice">프로토타입용 요약본이에요. 정식 출시 전에 법률 검토를 거친 전문으로 바뀌어요.</p>
-    ${isTerms ? `
-      <h3>1. 이용 자격</h3><p>만 19세 이상인 분만 이용할 수 있어요. 정식 버전에서는 본인인증을 거쳐요.</p>
-      <h3>2. 금지 행위</h3><p>타인 사칭, 금전 요구, 음란물·혐오 표현, 상업적 홍보, 미성년자 관련 행위는 금지되며 위반 시 이용이 정지돼요.</p>
-      <h3>3. 신고와 조치</h3><p>신고된 내용은 운영팀이 확인하며, 사안에 따라 경고·정지·영구 이용 제한을 할 수 있어요.</p>
-      <h3>4. 만남에 대한 책임</h3><p>오프라인 만남은 공개된 장소에서, 주변에 일정을 알린 뒤 진행해 주세요.</p>` : `
-      <h3>1. 수집하는 정보</h3><p>닉네임, 생년월일, 성별, 지역(시·구), 신분(대학생·직장인·그 외), 직종 또는 전공 계열, 직업, 키(선택), 관심사, 소개글, 사진(선택), 대화 내용. 학교·회사 메일은 인증에만 쓰고 인증 후 즉시 지우며, 메일 도메인과 인증 시각만 보관해요.</p>
-      <h3>2. 저장 위치</h3><p>체험판에서는 모든 정보가 이 기기의 브라우저 저장소에만 보관되며 서버로 전송되지 않아요.</p>
-      <h3>3. 삭제</h3><p>설정 → '모든 데이터 삭제'를 누르면 즉시 지워져요.</p>
-      <h3>4. 위치 정보</h3><p>정확한 위치(GPS)는 수집하지 않아요.</p>`}
+    <h1>${esc(doc.title)}</h1>
+    <p class="sub">시행일 ${LEGAL_EFFECTIVE} · 버전 ${LEGAL_VERSION}</p>
+    ${SERVER ? '' : '<p class="notice">지금은 체험판이라 입력한 정보가 서버로 보내지지 않고 이 브라우저에만 저장돼요. 아래는 정식 서비스에 적용되는 내용이에요.</p>'}
+    <div class="legal-body">${legalHTML(key, legalInfo())}</div>
+    <nav class="doc-links" aria-label="다른 문서">${others.filter(o => o[0] !== key).map(([k, l]) => `<a href="#/${k === 'terms' || k === 'privacy' ? k : 'legal/' + k}">${l}</a>`).join('')}</nav>
   </main></div>`;
+  $app.querySelector('#doc-back').onclick = () => (history.length > 1 ? history.back() : go(''));
+}
+
+function renderLogin() {
+  setTitle('로그인');
+  $app.innerHTML = `<div class="app"><div class="ob">
+    <div class="ob-head"><button class="icon-btn" type="button" id="lg-back" aria-label="홈으로">←</button></div>
+    <main class="ob-body"><h2>다시 오셨군요!</h2><p class="lead">가입할 때 인증한 휴대폰으로 본인인증하면 바로 로그인돼요. 비밀번호는 없어요.</p>
+      ${identityHTML()}
+      <p class="sub" style="margin-top:16px">처음이신가요? <a href="#/signup">가입하기</a></p></main>
+  </div></div>`;
+  $app.querySelector('#lg-back').onclick = () => go('');
+  bindIdentity($app, async r => {
+    if (!r.login) toast('가입된 계정이 없어요. 이어서 가입을 진행할게요.');
+    await identityResult(r);
+  });
 }
 
 function renderNotFound() {
@@ -352,26 +559,24 @@ function renderNotFound() {
 }
 
 /* ================= 가입 ================= */
-const STEPS = ['agree', 'basic', 'more', 'verify', 'interests', 'intro'];
+const STEPS = ['agree', 'identity', 'basic', 'more', 'verify', 'interests', 'intro'];
 let obStep = 0;
 function draft() {
-  if (!state.draft) state.draft = { agree: {}, nickname: '', birth: '', gender: '', interestedIn: '', region: '', status: '', field: '', job: '', height: '', verified: null, avoidKnown: null, interests: [], bio: '', photos: [] };
+  if (state.draft && !('identity' in state.draft)) state.draft.identity = null;
+  if (!state.draft) state.draft = { agree: {}, identity: null, nickname: '', birth: '', gender: '', interestedIn: '', region: '', status: '', field: '', job: '', height: '', verified: null, avoidKnown: null, interests: [], bio: '', photos: [] };
   return state.draft;
 }
 function stepError(step, d) {
   switch (step) {
     case 'agree':
       if (!d.agree.age) return '만 19세 이상인지 확인해 주세요.';
-      if (!d.agree.terms || !d.agree.privacy) return '필수 약관에 동의해 주세요.';
+      if (CONSENTS.some(c => c.required && !d.agree[c.key])) return '필수 항목에 모두 동의해 주세요.';
       return '';
+    case 'identity':
+      return d.identity ? '' : '휴대폰 본인인증을 해 주세요.';
     case 'basic': {
       const n = d.nickname.trim();
       if (n.length < 2 || n.length > 10) return '닉네임은 2~10자로 입력해 주세요.';
-      const age = calcAge(d.birth);
-      if (age === null) return '생년월일을 입력해 주세요.';
-      if (age < MIN_AGE) return `만 ${MIN_AGE}세 이상만 가입할 수 있어요.`;
-      if (age > 100) return '생년월일을 다시 확인해 주세요.';
-      if (!d.gender) return '성별을 선택해 주세요.';
       if (!d.interestedIn) return '만나고 싶은 상대를 선택해 주세요.';
       return '';
     }
@@ -400,21 +605,24 @@ function renderSignup() {
   const pct = Math.round(((obStep + 1) / STEPS.length) * 100);
   let body = '';
   if (step === 'agree') {
-    const all = d.agree.age && d.agree.terms && d.agree.privacy && d.agree.marketing;
+    const all = CONSENTS.every(c => d.agree[c.key]);
     body = `<h2>반가워요!<br>먼저 확인해 주세요</h2><p class="lead">안전한 만남을 위해 꼭 필요한 내용이에요.</p>
-      <label class="check all"><input type="checkbox" id="ag-all" ${all ? 'checked' : ''}> 모두 동의해요</label>
-      <label class="check"><input type="checkbox" data-ag="age" ${d.agree.age ? 'checked' : ''}><span>[필수] 만 19세 이상이에요</span></label>
-      <label class="check"><input type="checkbox" data-ag="terms" ${d.agree.terms ? 'checked' : ''}><span>[필수] 이용약관에 동의해요 <small><a href="#/terms">약관 보기</a></small></span></label>
-      <label class="check"><input type="checkbox" data-ag="privacy" ${d.agree.privacy ? 'checked' : ''}><span>[필수] 개인정보 수집·이용에 동의해요 <small><a href="#/privacy">내용 보기</a></small></span></label>
-      <label class="check"><input type="checkbox" data-ag="marketing" ${d.agree.marketing ? 'checked' : ''}><span>[선택] 이벤트·혜택 알림을 받을게요</span></label>`;
+      <label class="check all"><input type="checkbox" id="ag-all" ${all ? 'checked' : ''}> <span>모두 동의해요 <small class="opt">(선택 항목 포함)</small></span></label>
+      <div class="consents">${CONSENTS.map(c => `<div class="consent ${c.parent ? 'child' : ''}">
+        <label class="check"><input type="checkbox" data-ag="${c.key}" ${d.agree[c.key] ? 'checked' : ''} ${c.parent && !d.agree[c.parent] ? 'disabled' : ''}><span><b class="${c.required ? 'req' : 'optl'}">[${c.required ? '필수' : '선택'}]</b> ${c.label}</span></label>
+        ${c.doc && !c.parent ? `<button class="link-btn" type="button" data-doc="${c.doc}" aria-label="${c.label} 내용 보기">보기</button>` : ''}</div>`).join('')}</div>
+      <p class="sub" style="margin-top:12px">선택 항목은 동의하지 않아도 가입할 수 있고, 설정에서 언제든 바꿀 수 있어요. 다음 단계의 휴대폰 본인인증은 인증 기관의 약관에 따로 동의해요.</p>
+      <p class="youth"><span class="age19" aria-hidden="true">19</span>${YOUTH_NOTICE}</p>`;
+  } else if (step === 'identity') {
+    body = d.identity
+      ? `<h2>본인인증을 마쳤어요</h2><p class="lead">다음 단계로 넘어가 주세요.</p>
+        <div class="verify-box ok"><span class="vb-ic" aria-hidden="true">✓</span><div><strong>휴대폰 본인인증 완료</strong><div class="sub">만 ${d.identity.age ?? calcAge(d.identity.birth)}세 · ${genderLabel(d.identity.gender)} · 이름과 번호는 저장하지 않았어요</div></div></div>`
+      : `<h2>휴대폰으로<br>본인인증을 해 주세요</h2><p class="lead">만 19세 이상인지 확인하고, 한 사람이 여러 계정을 만들지 못하게 하기 위해서예요.</p>${identityHTML()}`;
   } else if (step === 'basic') {
-    const max = new Date(); max.setFullYear(max.getFullYear() - MIN_AGE);
+    const idt = d.identity || {};
     body = `<h2>기본 정보를 알려 주세요</h2><p class="lead">닉네임과 나이는 프로필에 보여요. 생년월일은 공개되지 않아요.</p>
       <div class="field"><label for="f-nick">닉네임</label><input class="input" id="f-nick" maxlength="10" autocomplete="nickname" placeholder="2~10자" value="${esc(d.nickname)}"></div>
-      <div class="field"><label for="f-birth">생년월일</label><input class="input" id="f-birth" type="date" max="${max.toISOString().slice(0, 10)}" min="1925-01-01" value="${esc(d.birth)}"><div class="hint" id="age-hint">${calcAge(d.birth) !== null ? `만 ${calcAge(d.birth)}세` : '만 19세 이상만 가입할 수 있어요.'}</div></div>
-      <div class="field" role="radiogroup" aria-labelledby="lb-g"><span class="label" id="lb-g">성별</span><div class="seg">
-        ${[['F', '여성'], ['M', '남성'], ['X', '기타']].map(([v, l]) => `<input type="radio" name="g" id="g-${v}" value="${v}" ${d.gender === v ? 'checked' : ''}><label for="g-${v}">${l}</label>`).join('')}
-      </div></div>
+      <div class="field"><span class="label">나이·성별</span><div class="readonly">만 ${idt.age ?? calcAge(idt.birth)}세 · ${genderLabel(idt.gender)}<small>본인인증 정보로 자동 입력돼요</small></div></div>
       <div class="field" role="radiogroup" aria-labelledby="lb-i"><span class="label" id="lb-i">만나고 싶은 상대</span><div class="seg">
         ${[['F', '여성'], ['M', '남성'], ['A', '모두']].map(([v, l]) => `<input type="radio" name="i" id="i-${v}" value="${v}" ${d.interestedIn === v ? 'checked' : ''}><label for="i-${v}">${l}</label>`).join('')}
       </div></div>`;
@@ -452,6 +660,7 @@ function renderSignup() {
   }
   const last = obStep === STEPS.length - 1;
   const skipVerify = step === 'verify' && d.status !== 'other' && !d.verified;
+  const hideNext = step === 'identity' && !d.identity;
   $app.innerHTML = `<div class="app"><div class="ob">
     <div class="ob-head">
       <button class="icon-btn" type="button" id="ob-back" aria-label="${obStep === 0 ? '홈으로' : '이전 단계'}">←</button>
@@ -461,7 +670,7 @@ function renderSignup() {
     <main class="ob-body">${body}</main>
     <div class="ob-foot">
       <div class="error" id="ob-err" role="alert"></div>
-      ${skipVerify ? `<button class="btn btn-ghost btn-block" id="ob-next" type="button" style="margin-top:8px">건너뛰고 나중에 할게요</button>`
+      ${hideNext ? '' : skipVerify ? `<button class="btn btn-ghost btn-block" id="ob-next" type="button" style="margin-top:8px">건너뛰고 나중에 할게요</button>`
         : `<button class="btn btn-primary btn-block" id="ob-next" type="button" style="margin-top:8px">${last ? '가입 완료하고 둘러보기' : '다음'}</button>`}
     </div>
   </div></div>`;
@@ -503,7 +712,7 @@ function shrinkImage(file, max = 720) {
 }
 function bindSignup(step, d) {
   const err = $app.querySelector('#ob-err');
-  const next = $app.querySelector('#ob-next');
+  const next = $app.querySelector('#ob-next') || document.createElement('button');
   let tried = false;
   const refresh = () => {
     const e = stepError(step, d);
@@ -516,6 +725,7 @@ function bindSignup(step, d) {
     if (obStep === 0) go(''); else { obStep--; renderSignup(); }
   };
   next.onclick = () => {
+    if (next.disabled) return;
     tried = true;
     const e = stepError(step, d);
     if (e) {
@@ -530,20 +740,28 @@ function bindSignup(step, d) {
   if (step === 'agree') {
     const boxes = [...$app.querySelectorAll('[data-ag]')];
     const all = $app.querySelector('#ag-all');
-    all.onchange = () => { boxes.forEach(b => { b.checked = all.checked; d.agree[b.dataset.ag] = all.checked; }); refresh(); };
-    boxes.forEach(b => b.onchange = () => { d.agree[b.dataset.ag] = b.checked; all.checked = boxes.every(x => x.checked); refresh(); });
-  } else if (step === 'basic') {
-    const nick = $app.querySelector('#f-nick'), birth = $app.querySelector('#f-birth'), hint = $app.querySelector('#age-hint');
-    nick.oninput = () => { d.nickname = nick.value; refresh(); };
-    birth.oninput = birth.onchange = () => {
-      d.birth = birth.value;
-      const a = calcAge(d.birth);
-      hint.textContent = a === null ? '만 19세 이상만 가입할 수 있어요.' : a < MIN_AGE ? `만 ${a}세 — 만 ${MIN_AGE}세 이상만 가입할 수 있어요.` : `만 ${a}세`;
-      hint.className = a !== null && a < MIN_AGE ? 'error' : 'hint';
-      birth.setAttribute('aria-invalid', a !== null && a < MIN_AGE ? 'true' : 'false');
+    // 야간 광고 수신은 광고성 정보 수신에 동의해야 고를 수 있어요
+    const sync = () => {
+      CONSENTS.filter(c => c.parent).forEach(c => {
+        const b = boxes.find(x => x.dataset.ag === c.key);
+        b.disabled = !d.agree[c.parent];
+        if (b.disabled) { b.checked = false; d.agree[c.key] = false; }
+      });
+      all.checked = CONSENTS.every(c => d.agree[c.key]);
       refresh();
     };
-    $app.querySelectorAll('input[name=g]').forEach(r => r.onchange = () => { d.gender = r.value; refresh(); });
+    all.onchange = () => { boxes.forEach(b => { b.checked = all.checked; d.agree[b.dataset.ag] = all.checked; }); sync(); };
+    boxes.forEach(b => b.onchange = () => { d.agree[b.dataset.ag] = b.checked; sync(); });
+    $app.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => openLegal(b.dataset.doc));
+  } else if (step === 'identity') {
+    bindIdentity($app, async r => {
+      if (r.login) return identityResult(r);
+      Object.assign(d, { identity: { token: r.token, birth: r.birth, gender: r.gender, age: r.age }, birth: r.birth, gender: r.gender });
+      save(); obStep++; renderSignup();
+    });
+  } else if (step === 'basic') {
+    const nick = $app.querySelector('#f-nick');
+    nick.oninput = () => { d.nickname = nick.value; refresh(); };
     $app.querySelectorAll('input[name=i]').forEach(r => r.onchange = () => { d.interestedIn = r.value; refresh(); });
     if (!d.nickname) nick.focus();
   } else if (step === 'more') {
@@ -583,19 +801,40 @@ function bindSignup(step, d) {
   }
   refresh();
 }
-function finishSignup() {
+async function finishSignup() {
   const d = state.draft;
-  state.user = {
-    name: d.nickname.trim(), birth: d.birth, age: calcAge(d.birth), gender: d.gender, interestedIn: d.interestedIn,
-    region: d.region, status: d.status, field: d.field, verified: d.verified, avoidKnown: d.avoidKnown !== false,
-    job: d.job.trim(), height: d.height ? +d.height : null, interests: d.interests,
-    bio: d.bio.trim(), photos: d.photos, marketing: !!d.agree.marketing, joinedAt: Date.now(),
-  };
+  const next = $app.querySelector('#ob-next');
+  if (SERVER) {
+    next.disabled = true; next.textContent = '가입하는 중…';
+    try {
+      const r = await api('POST', '/api/signup', {
+        identityToken: d.identity.token, agree: d.agree,
+        emailTicket: d.verified && d.verified.ticket, sameOrgOk: d.avoidKnown === false,
+        profile: { nickname: d.nickname, interestedIn: d.interestedIn, status: d.status, field: d.field, job: d.job, region: d.region,
+          height: d.height === '' ? null : d.height, interests: d.interests, bio: d.bio, photos: d.photos },
+      });
+      applyServer(r); startEvents();
+    } catch (e) {
+      next.disabled = false; next.textContent = '가입 완료하고 둘러보기';
+      if (/본인인증/.test(e.message)) { d.identity = null; obStep = STEPS.indexOf('identity'); save(); renderSignup(); }
+      else if (e.status === 409) { state.draft = null; obStep = 0; save(); go('login'); }
+      toast(e.message);
+      return;
+    }
+  } else {
+    state.user = {
+      name: d.nickname.trim(), birth: d.identity.birth, age: calcAge(d.identity.birth), gender: d.identity.gender, interestedIn: d.interestedIn,
+      region: d.region, status: d.status, field: d.field, verified: d.verified, avoidKnown: d.avoidKnown !== false,
+      job: d.job.trim(), height: d.height ? +d.height : null, interests: d.interests,
+      bio: d.bio.trim(), photos: d.photos, marketing: !!d.agree.marketing, ads: !!d.agree.ads, nightAds: !!(d.agree.ads && d.agree.nightAds), joinedAt: Date.now(),
+    };
+  }
+  const ads = !!d.agree.ads;
   state.draft = null;
   obStep = 0;
   save();
   go('discover');
-  setTimeout(() => toast(`${state.user.name}님, 환영해요! 마음에 드는 분께 좋아요를 눌러 보세요.`), 300);
+  setTimeout(() => toast(`${state.user.name}님, 환영해요!${ads ? ` ${today()} 광고성 정보 수신에 동의했어요.` : ' 마음에 드는 분께 좋아요를 눌러 보세요.'}`), 300);
 }
 
 /* ================= 학교·회사 메일 인증 ================= */
@@ -618,24 +857,28 @@ function verifyBox(v, status) {
 }
 function openVerifySheet(status, onDone) {
   const kind = status === 'student' ? '학교' : '회사';
-  let code = '', domain = '', tries = 0;
+  let code = '', domain = '', tries = 0, ticket = '';
   const s = openSheet(`<h2>${kind} 메일 인증</h2><div id="vf"></div>`, { label: `${kind} 메일 인증` });
   const box = s.querySelector('#vf');
   const step1 = () => {
     box.innerHTML = `<p class="sub" style="margin-top:-4px">입력한 메일로 인증번호를 보내요. 인증이 끝나면 메일 주소는 지우고 '인증됨' 표시와 도메인만 남겨요. ${kind} 이름은 다른 사람에게 보이지 않아요.</p>
       <div class="field"><label for="vf-email">${kind} 메일</label><input class="input" id="vf-email" type="email" inputmode="email" autocomplete="email" placeholder="${status === 'student' ? 'name@school.ac.kr' : 'name@company.co.kr'}"><div class="error" id="vf-err" role="alert"></div></div>
-      <p class="notice">체험판 안내: 예시 회사 <strong>hanbit-tech.co.kr</strong>나 예시 학교 <strong>hankook.ac.kr</strong> 메일로 인증하면 '같은 회사·학교 사람' 설정이 어떻게 동작하는지 볼 수 있어요.</p>
+      ${SERVER ? '' : `<p class="notice">체험판 안내: 예시 회사 <strong>hanbit-tech.co.kr</strong>나 예시 학교 <strong>hankook.ac.kr</strong> 메일로 인증하면 '같은 회사·학교 사람' 설정이 어떻게 동작하는지 볼 수 있어요.</p>`}
       <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="vf-cancel">취소</button><button class="btn btn-primary" type="button" id="vf-send">인증번호 받기</button></div>`;
     const em = box.querySelector('#vf-email'), err = box.querySelector('#vf-err');
     em.focus();
     em.oninput = () => { err.textContent = ''; em.removeAttribute('aria-invalid'); };
     box.querySelector('#vf-cancel').onclick = closeSheet;
-    const send = () => {
+    const send = async () => {
       const e = emailError(em.value, status);
       if (e) { err.textContent = e; em.setAttribute('aria-invalid', 'true'); em.focus(); return; }
       domain = em.value.trim().split('@')[1].toLowerCase();
-      code = String(Math.floor(100000 + Math.random() * 900000));
       tries = 0;
+      if (SERVER) {
+        const btn = box.querySelector('#vf-send'); btn.disabled = true;
+        try { const r = await api('POST', '/api/email/send', { email: em.value.trim(), status }); ticket = r.ticket; code = r.devCode || ''; }
+        catch (x) { err.textContent = x.message; btn.disabled = false; return; }
+      } else code = String(Math.floor(100000 + Math.random() * 900000));
       step2(em.value.trim());
     };
     box.querySelector('#vf-send').onclick = send;
@@ -643,15 +886,26 @@ function openVerifySheet(status, onDone) {
   };
   const step2 = email => {
     box.innerHTML = `<p class="sub" style="margin-top:-4px"><strong style="color:var(--text)">${esc(email)}</strong>(으)로 인증번호 6자리를 보냈어요.</p>
-      <p class="notice">체험판이라 실제 메일은 보내지 않아요. 인증번호: <strong id="vf-demo" style="color:var(--text);letter-spacing:2px">${code}</strong></p>
+      ${code ? `<p class="notice">${SERVER ? '개발 모드라 메일을 보내지 않았어요.' : '체험판이라 실제 메일은 보내지 않아요.'} 인증번호: <strong id="vf-demo" style="color:var(--text);letter-spacing:2px">${code}</strong></p>`
+        : '<p class="notice">인증번호는 10분 동안 쓸 수 있어요. 메일이 오지 않으면 스팸함을 확인하거나 메일 주소를 다시 입력해 주세요.</p>'}
       <div class="field" style="margin-top:14px"><label for="vf-code">인증번호</label><input class="input" id="vf-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6자리 숫자"><div class="error" id="vf-err" role="alert"></div></div>
       <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="vf-back">메일 다시 입력</button><button class="btn btn-primary" type="button" id="vf-ok">인증 완료</button></div>`;
     const c = box.querySelector('#vf-code'), err = box.querySelector('#vf-err');
     c.focus();
     c.oninput = () => { c.value = c.value.replace(/\D/g, ''); err.textContent = ''; };
     box.querySelector('#vf-back').onclick = step1;
-    const ok = () => {
+    const ok = async () => {
       if (c.disabled) return;
+      if (SERVER) {
+        if (c.value.length < 6) { err.textContent = '인증번호 6자리를 입력해 주세요.'; return; }
+        try {
+          const r = await api('POST', '/api/email/confirm', { ticket, code: c.value });
+          closeSheet();
+          onDone({ ...r, ticket });
+          toast(`${verifiedLabel(status)}이 끝났어요! 프로필에 ✓ 배지가 붙었어요.`);
+        } catch (x) { err.textContent = x.message; if (/5번/.test(x.message)) c.disabled = true; else c.select(); }
+        return;
+      }
       if (c.value === code) {
         closeSheet();
         onDone({ type: status, domain, at: Date.now() });
@@ -680,8 +934,7 @@ function sameOrgQ(d, kind) {
 // 프로필에서 나중에 인증했을 때 묻기
 function askSameOrg(u) {
   const kind = orgKind(u);
-  return confirmDialog({ title: `같은 ${kind} 사람을 만나도 괜찮으세요?`, body: `괜찮다고 하면 같은 ${kind} 사람 중 서로 괜찮다고 한 사람만 추천돼요. ${kind} 이름은 공개되지 않고, 나중에 필터에서 바꿀 수 있어요.`, ok: '괜찮아요', cancel: '피하고 싶어요' })
-    .then(ok => { u.avoidKnown = !ok; save(); return ok; });
+  return confirmDialog({ title: `같은 ${kind} 사람을 만나도 괜찮으세요?`, body: `괜찮다고 하면 같은 ${kind} 사람 중 서로 괜찮다고 한 사람만 추천돼요. ${kind} 이름은 공개되지 않고, 나중에 필터에서 바꿀 수 있어요.`, ok: '괜찮아요', cancel: '피하고 싶어요' });
 }
 function sameOrgRow(id, u) {
   const kind = u.verified ? orgKind(u) : '학교·회사';
@@ -693,10 +946,10 @@ function sameOrgRow(id, u) {
 /* ================= 둘러보기 ================= */
 function candidates({ ignoreOrg = false } = {}) {
   const u = state.user, f = state.filters;
-  return PROFILES.filter(p =>
-    !state.swiped[p.id] && !isBlocked(p.id) &&
+  return (SERVER ? POOL : PROFILES).filter(p =>
+    !state.swiped[p.id] && !isBlocked(p.id) && !state.matches[p.id] &&
     (u.interestedIn === 'A' || p.gender === u.interestedIn) &&
-    p.age >= f.ageMin && p.age <= f.ageMax && p.dist <= f.maxDist &&
+    p.age >= f.ageMin && p.age <= f.ageMax && (p.dist == null || f.maxDist >= 500 || p.dist <= f.maxDist) &&
     (f.status === 'all' || p.status === f.status) && (!f.verifiedOnly || p.verified) &&
     (ignoreOrg || !isSameOrg(p))
   ).sort((a, b) => sharedInterests(b).length - sharedInterests(a).length || a.dist - b.dist);
@@ -719,13 +972,13 @@ function cardHTML(p, behind) {
   const shared = sharedInterests(p);
   const tags = [...shared, ...p.interests.filter(i => !shared.includes(i))];
   return `<article class="card ${behind ? 'behind' : ''}" data-id="${p.id}" ${behind ? 'aria-hidden="true"' : `aria-label="${esc(p.name)}, ${p.age}세, ${esc(p.region)}"`}>
-    <div class="card-photo" style="${avatarStyle(p)}">${p.photos ? `<img src="${p.photos[0]}" alt="">` : `<span class="avatar-face" aria-hidden="true">${p.emoji}</span>`}</div>
+    <div class="card-photo" style="${avatarStyle(p)}">${p.photos && p.photos[0] ? `<img src="${esc(p.photos[0])}" alt="">` : `<span class="avatar-face" aria-hidden="true">${p.emoji}</span>`}</div>
     <div class="stamp like" aria-hidden="true">좋아요</div><div class="stamp nope" aria-hidden="true">패스</div>
     ${behind ? '' : `<button class="card-more" type="button" data-detail aria-label="${esc(p.name)}님 프로필 자세히 보기">ⓘ</button>`}
     <div class="card-info">
       ${badges(p)}
       <h2>${esc(p.name)} <small>${p.age}</small></h2>
-      <div class="card-meta">${esc(p.job)} · ${esc(p.region)} · ${distText(p.dist)}</div>
+      <div class="card-meta">${[p.job, p.region, distText(p.dist)].filter(Boolean).map(esc).join(' · ')}</div>
       ${shared.length ? `<div class="card-meta" style="margin-top:-6px"><strong>💗 공통 관심사 ${shared.length}개</strong></div>` : ''}
       <div class="card-tags">${tags.map(t => `<span class="tag ${shared.includes(t) ? 'shared' : ''}">${esc(t)}</span>`).join('')}</div>
     </div>
@@ -738,7 +991,7 @@ function renderDiscover() {
   const right = `${fs ? `<button class="filter-pill" type="button" id="fpill" aria-label="필터: ${fs}. 눌러서 바꾸기">${esc(fs)}</button>` : ''}<button class="icon-btn" type="button" id="filter-btn" aria-label="필터 설정">${ICON.sliders}</button>`;
   if (!list.length) {
     const passed = Object.values(state.swiped).filter(v => v === 'pass').length;
-    const hiddenOrg = candidates({ ignoreOrg: true }).filter(hiddenByMe).length;
+    const hiddenOrg = SERVER ? HIDDEN_ORG : candidates({ ignoreOrg: true }).filter(hiddenByMe).length;
     shell({ right, active: 'discover', body: `<div class="empty"><div class="big" aria-hidden="true">🌙</div>
       <h2>지금은 소개해 드릴 분이 없어요</h2><p>${fs ? `지금 <strong>${esc(fs)}</strong> 보고 있어요. ` : ''}조건을 넓히거나, 넘겼던 분들을 다시 볼 수 있어요.</p>
       ${hiddenOrg ? `<p class="sub">같은 ${orgKind(state.user)}라서 숨긴 분이 ${hiddenOrg}명 있어요. <button type="button" class="linkish" id="org-widen">필터에서 바꾸기</button></p>` : ''}
@@ -751,7 +1004,8 @@ function renderDiscover() {
     const ow = $app.querySelector('#org-widen');
     if (ow) ow.onclick = () => openFilters({ focus: '#f-org' });
     const rp = $app.querySelector('#replay');
-    if (rp) rp.onclick = () => {
+    if (rp) rp.onclick = async () => {
+      if (SERVER) { const r = await act(() => api('POST', '/api/swipes/reset-passes', {})); if (!r) return; applyServer(r); }
       Object.keys(state.swiped).forEach(id => { if (state.swiped[id] === 'pass') delete state.swiped[id]; });
       state.lastPass = null; save(); renderDiscover();
     };
@@ -827,8 +1081,21 @@ function bindSwipe(card, decide, onTap) {
   card.addEventListener('pointerup', end);
   card.addEventListener('pointercancel', end);
 }
+const onDiscover = () => location.hash === '#/discover' && !document.querySelector('.overlay');
 function swipe(p, action) {
   state.swiped[p.id] = action;
+  if (SERVER) {
+    state.lastPass = action === 'pass' ? p.id : null;
+    save(); renderDiscover();
+    api('POST', '/api/swipes', { target: p.id, action }).then(r => {
+      if (!r.match) return;
+      upsertPeople([r.person]);
+      state.matches[p.id] = { at: Date.now(), unread: 0 };
+      if (location.hash === '#/discover') renderDiscover();
+      showMatch(byId(p.id));
+    }).catch(e => { delete state.swiped[p.id]; if (onDiscover()) renderDiscover(); toast(e.message); });
+    return;
+  }
   if (action === 'pass') { state.lastPass = p.id; save(); renderDiscover(); return; }
   state.lastPass = null;
   if (p.likesYou) {
@@ -843,13 +1110,14 @@ function undo() {
   state.lastPass = null;
   save(); renderDiscover();
   toast(`${byId(id).name}님을 다시 보여 드려요.`);
+  if (SERVER) api('DELETE', '/api/swipes/' + encodeURIComponent(id)).then(r => { applyServer(r); if (onDiscover()) renderDiscover(); }).catch(e => toast(e.message));
 }
 function showMatch(p) {
   const me = meAsProfile();
   const sheet = openSheet(`<div class="match-modal">
     <div class="duo">
       <div class="av" style="${avatarStyle(me)}">${me.photos && me.photos[0] ? `<img src="${me.photos[0]}" alt="">` : me.emoji}</div>
-      <div class="av" style="${avatarStyle(p)}">${p.emoji}</div>
+      <div class="av" style="${avatarStyle(p)}">${p.photos && p.photos[0] ? `<img src="${esc(p.photos[0])}" alt="">` : p.emoji}</div>
     </div>
     <h2>서로 좋아요! 🎉</h2>
     <p>${esc(p.name)}님도 ${esc(state.user.name)}님을 좋아해요.${sharedInterests(p).length ? `<br>둘 다 <strong>${esc(josa(sharedInterests(p).slice(0, 2).join(', '), '을/를'))}</strong> 좋아하네요.` : ''}</p>
@@ -897,8 +1165,14 @@ function openFilters({ focus } = {}) {
     amin.value = 19; amax.value = 45; dist.value = 100; sync();
     s.querySelector('#fs-all').checked = true; f.status = 'all'; ver.checked = false; f.verifiedOnly = false;
   };
-  s.querySelector('#f-apply').onclick = () => {
-    state.filters = f; u.avoidKnown = !orgOk; save(); closeSheet();
+  s.querySelector('#f-apply').onclick = async () => {
+    const orgChanged = !!u.verified && u.avoidKnown !== !orgOk;
+    state.filters = f; closeSheet();
+    if (orgChanged) {
+      if (SERVER) { const r = await act(() => api('PATCH', '/api/me', { avoidKnown: !orgOk })); if (r) applyServer(r); }
+      else u.avoidKnown = !orgOk;
+    }
+    save();
     const n = candidates().length;
     renderDiscover();
     toast(n ? `조건에 맞는 분이 ${n}명 있어요.` : '조건에 맞는 분이 없어요. 범위를 넓혀 보세요.');
@@ -909,10 +1183,10 @@ function openFilters({ focus } = {}) {
 function openProfileSheet(p, { inChat = false } = {}) {
   const shared = sharedInterests(p);
   const s = openSheet(`
-    <div class="detail-photo" style="${avatarStyle(p)}"><span class="avatar-face" aria-hidden="true">${p.emoji}</span></div>
+    <div class="detail-photo" style="${avatarStyle(p)}">${p.photos && p.photos.length ? `<div class="detail-photos">${p.photos.map((u, i) => `<img src="${esc(u)}" alt="${esc(p.name)}님 사진 ${i + 1}">`).join('')}</div>` : `<span class="avatar-face" aria-hidden="true">${p.emoji}</span>`}</div>
     <h2>${esc(p.name)}, ${p.age}${vcheck(p)}</h2>
     ${badges(p, 'light')}
-    <dl class="kv"><dt>${jobLabel(p.status).l}</dt><dd>${esc(p.job)}</dd><dt>${fieldLabel(p.status)}</dt><dd>${esc(p.field)}</dd><dt>지역</dt><dd>${esc(p.region)} · ${distText(p.dist)}</dd>${p.height ? `<dt>키</dt><dd>${p.height}cm</dd>` : ''}</dl>
+    <dl class="kv"><dt>${jobLabel(p.status).l}</dt><dd>${esc(p.job)}</dd><dt>${fieldLabel(p.status)}</dt><dd>${esc(p.field)}</dd><dt>지역</dt><dd>${[p.region, distText(p.dist)].filter(Boolean).map(esc).join(' · ')}</dd>${p.height ? `<dt>키</dt><dd>${p.height}cm</dd>` : ''}</dl>
     <p>${esc(p.bio)}</p>
     ${p.prompt ? `<div class="prompt-box"><div class="q">${esc(p.prompt.q)}</div><div class="a">${esc(p.prompt.a)}</div></div>` : ''}
     <h3 style="font-size:15px;margin-top:16px">관심사 ${shared.length ? `<span style="color:var(--primary)">· 공통 ${shared.length}개</span>` : ''}</h3>
@@ -933,13 +1207,20 @@ async function blockUser(p) {
   closeSheet();
   const ok = await confirmDialog({ title: `${p.name}님을 차단할까요?`, body: '차단하면 서로의 프로필과 대화가 보이지 않아요. 설정에서 언제든 해제할 수 있어요.', ok: '차단하기', danger: true });
   if (!ok) return;
+  if (SERVER && !(await act(() => api('POST', `/api/blocks/${encodeURIComponent(p.id)}`, {})))) return;
   doBlock(p.id);
-  toast(`${p.name}님을 차단했어요.`, { label: '실행 취소', run: () => { state.blocked = state.blocked.filter(x => x !== p.id); save(); route(); } });
+  toast(`${p.name}님을 차단했어요.`, { label: '실행 취소', run: () => unblock(p.id).then(route) });
 }
 function doBlock(id) {
   if (!state.blocked.includes(id)) state.blocked.push(id);
   save();
   if (location.hash.startsWith('#/chat/')) go('matches'); else route();
+}
+async function unblock(id) {
+  if (SERVER && !(await act(() => api('DELETE', `/api/blocks/${encodeURIComponent(id)}`)))) return false;
+  state.blocked = state.blocked.filter(x => x !== id); save();
+  if (SERVER) refreshAll();
+  return true;
 }
 function openReport(p) {
   const reasons = ['부적절한 사진', '돈을 요구하거나 사기로 의심돼요', '욕설·괴롭힘·성희롱', '미성년자로 보여요', '다른 사람을 사칭해요', '기타'];
@@ -951,10 +1232,15 @@ function openReport(p) {
     <div class="error" id="rp-err" role="alert"></div>
     <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="rp-cancel">취소</button><button class="btn btn-primary" type="button" id="rp-send">신고하기</button></div>`, { label: '신고하기' });
   s.querySelector('#rp-cancel').onclick = closeSheet;
-  s.querySelector('#rp-send').onclick = () => {
+  s.querySelector('#rp-send').onclick = async () => {
     const r = s.querySelector('input[name=rs]:checked');
     if (!r) { s.querySelector('#rp-err').textContent = '신고 사유를 선택해 주세요.'; return; }
-    state.reports.push({ id: p.id, reason: r.value, detail: s.querySelector('#rp-detail').value.trim(), at: Date.now() });
+    const report = { id: p.id, reason: r.value, detail: s.querySelector('#rp-detail').value.trim(), at: Date.now() };
+    if (SERVER) {
+      const btn = s.querySelector('#rp-send'); btn.disabled = true;
+      try { await api('POST', '/api/reports', { target: p.id, reason: report.reason, detail: report.detail }); }
+      catch (e) { s.querySelector('#rp-err').textContent = e.message; btn.disabled = false; return; }
+    } else state.reports.push(report);
     closeSheet();
     doBlock(p.id);
     toast('신고가 접수됐어요. 이 분은 더 이상 보이지 않아요.');
@@ -1008,6 +1294,7 @@ function renderChat(id) {
   }
   setTitle(`${p.name}님과 대화`);
   state.matches[id].unread = 0; state.matches[id].seen = true; save();
+  if (SERVER) api('POST', `/api/matches/${encodeURIComponent(id)}/read`, {}).catch(() => {});
   const msgs = state.messages[id] || (state.messages[id] = []);
   $app.innerHTML = `<div class="app chat">
     <header class="topbar">
@@ -1032,7 +1319,7 @@ function renderChat(id) {
     msgs.forEach((m, i) => {
       const day = new Date(m.at).toDateString();
       if (day !== lastDay) { html += `<div class="day-sep">${new Date(m.at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })}</div>`; lastDay = day; }
-      html += `<div class="msg ${m.from}">${esc(m.text)}</div>`;
+      html += `<div class="msg ${m.from}${m.pending ? ' pending' : ''}">${esc(m.text)}</div>`;
       const nx = msgs[i + 1];
       if (!nx || nx.from !== m.from || nx.at - m.at > 60000) html += `<div class="msg-time ${m.from}">${new Date(m.at).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' })}</div>`;
     });
@@ -1057,10 +1344,19 @@ function renderChat(id) {
       const ok = await confirmDialog({ title: '잠깐, 확인해 주세요', body: '연락처·계좌·송금·투자 관련 내용이 있어요.<br>충분히 믿을 수 있을 때까지는 개인 연락처와 금전 이야기를 나누지 않는 게 안전해요.', ok: '그래도 보내기', cancel: '다시 쓰기', safeFirst: true });
       if (!ok) { input.focus(); return; }
     }
-    msgs.push({ from: 'me', text, at: Date.now() });
+    const msg = { from: 'me', text, at: Date.now() };
+    msgs.push(msg);
     input.value = ''; autosize(); save(); draw();
     input.focus();
-    scheduleReply();
+    if (!SERVER) { scheduleReply(); return; }
+    msg.pending = true; draw();
+    try { const r = await api('POST', `/api/matches/${encodeURIComponent(id)}/messages`, { text }); msg.at = r.message.at; delete msg.pending; }
+    catch (e) {
+      msgs.splice(msgs.indexOf(msg), 1);
+      if (!input.value) { input.value = text; autosize(); }
+      toast(e.message);
+    }
+    if (chatRedraw && chatRedraw.id === id) draw();
   };
   const scheduleReply = () => {
     clearTimeout(replyTimer);
@@ -1102,14 +1398,16 @@ function renderChat(id) {
         closeSheet();
         const ok = await confirmDialog({ title: `${p.name}님과 매칭을 취소할까요?`, body: '대화 내용이 모두 사라지고 되돌릴 수 없어요.', ok: '매칭 취소', danger: true });
         if (!ok) return;
+        if (SERVER && !(await act(() => api('DELETE', `/api/matches/${encodeURIComponent(id)}`)))) return;
         delete state.matches[id]; delete state.messages[id]; save();
         go('matches'); toast('매칭을 취소했어요.');
       }
     });
   };
   draw();
-  // 상대가 먼저 인사하는 경우 (첫 진입 때 한 번)
-  if (!msgs.length && !state.matches[id].greeted) {
+  chatRedraw = { id, draw: () => draw() };
+  // 체험판: 상대가 먼저 인사하는 경우 (첫 진입 때 한 번)
+  if (!SERVER && !msgs.length && !state.matches[id].greeted) {
     state.matches[id].greeted = true; save();
     if (p.id.charCodeAt(1) % 2 === 1) scheduleReply();
   }
@@ -1154,7 +1452,12 @@ function renderProfile() {
       <dl class="kv" style="margin-top:14px"><dt>성별</dt><dd>${genderLabel(u.gender)}</dd>${u.height ? `<dt>키</dt><dd>${u.height}cm</dd>` : ''}<dt>만나고 싶은 상대</dt><dd>${u.interestedIn === 'A' ? '모두' : genderLabel(u.interestedIn)}</dd></dl></div>` });
   $app.querySelector('#to-settings').onclick = () => go('settings');
   const vb = $app.querySelector('#do-verify');
-  if (vb) vb.onclick = () => openVerifySheet(u.status, v => { u.verified = v; u.avoidKnown = true; save(); renderProfile(); askSameOrg(u).then(renderProfile); });
+  if (vb) vb.onclick = () => openVerifySheet(u.status, async v => {
+    const ok = await askSameOrg(u);
+    if (SERVER) { const r = await act(() => api('POST', '/api/me/verify', { emailTicket: v.ticket, sameOrgOk: ok })); if (r) applyServer(r); }
+    else { u.verified = { type: v.type, domain: v.domain, at: v.at }; u.avoidKnown = !ok; save(); }
+    renderProfile();
+  });
 }
 function renderEdit() {
   setTitle('프로필 수정');
@@ -1202,14 +1505,22 @@ function renderEdit() {
       q('#e-cnt').textContent = `(${e.interests.length}/10)`;
     });
     bindPhotos($app, e.photos, () => { const y = window.scrollY; draw(); window.scrollTo(0, y); });
-    q('#e-save').onclick = () => {
-      const err = stepError('basic', { nickname: e.name, birth: u.birth, gender: u.gender, interestedIn: e.interestedIn })
+    q('#e-save').onclick = async () => {
+      const err = stepError('basic', { nickname: e.name, interestedIn: e.interestedIn })
         || stepError('more', { status: e.status, field: e.field, region: e.region, job: e.job, height: e.height ?? '' })
         || stepError('interests', e) || stepError('intro', e);
       if (err) { q('#e-err').textContent = err; q('#e-err').scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
-      state.user = { ...u, name: e.name.trim(), bio: e.bio.trim(), job: e.job.trim(), region: e.region, height: e.height ? +e.height : null,
-        interestedIn: e.interestedIn, interests: e.interests, photos: e.photos, prompt: { q: '요즘 빠져 있는 것', a: e.prompt.a.trim() },
-        status: e.status, field: e.field, verified: e.status === u.status ? u.verified : null };
+      if (SERVER) {
+        const btn = q('#e-save'); btn.disabled = true; btn.textContent = '저장하는 중…';
+        const r = await act(() => api('PATCH', '/api/me', { nickname: e.name, bio: e.bio, job: e.job, region: e.region, height: e.height ? +e.height : null,
+          interestedIn: e.interestedIn, interests: e.interests, photos: e.photos, prompt: e.prompt.a, status: e.status, field: e.field }));
+        if (!r) { btn.disabled = false; btn.textContent = '저장하기'; return; }
+        applyServer(r);
+      } else {
+        state.user = { ...u, name: e.name.trim(), bio: e.bio.trim(), job: e.job.trim(), region: e.region, height: e.height ? +e.height : null,
+          interestedIn: e.interestedIn, interests: e.interests, photos: e.photos, prompt: { q: '요즘 빠져 있는 것', a: e.prompt.a.trim() },
+          status: e.status, field: e.field, verified: e.status === u.status ? u.verified : null };
+      }
       save(); go('profile');
       toast(u.verified && e.status !== u.status ? '저장했어요. 신분이 바뀌어서 인증을 다시 해 주세요.' : '프로필을 저장했어요.');
     };
@@ -1229,8 +1540,14 @@ function renderSettings() {
     <div class="card-box"><h3>알림</h3>
       <div class="row-item"><div><label for="s-notify">새 매칭·메시지 알림</label><div class="sub">정식 앱에서 푸시 알림으로 받아요</div></div>
         <span class="switch"><input type="checkbox" role="switch" id="s-notify" ${st.notify ? 'checked' : ''}><span></span></span></div>
-      <div class="row-item"><div><label for="s-mkt">이벤트·혜택 알림</label><div class="sub">선택 사항이에요</div></div>
-        <span class="switch"><input type="checkbox" role="switch" id="s-mkt" ${state.user.marketing ? 'checked' : ''}><span></span></span></div></div>
+    </div>
+    <div class="card-box"><h3>혜택·광고 수신 <span style="color:var(--muted);font-weight:500;font-size:13px">(선택)</span></h3>
+      <div class="row-item"><div><label for="s-mkt">마케팅 목적의 개인정보 이용</label><div class="sub">맞춤 혜택 안내에 써요 · <button class="link-btn" type="button" data-doc="consent-marketing">내용 보기</button></div></div>
+        <span class="switch"><input type="checkbox" role="switch" id="s-mkt" data-consent="marketing" ${state.user.marketing ? 'checked' : ''}><span></span></span></div>
+      <div class="row-item"><div><label for="s-ads">광고성 정보 수신</label><div class="sub">앱 푸시·문자·이메일 · <button class="link-btn" type="button" data-doc="consent-ads">내용 보기</button></div></div>
+        <span class="switch"><input type="checkbox" role="switch" id="s-ads" data-consent="ads" ${state.user.ads ? 'checked' : ''}><span></span></span></div>
+      <div class="row-item"><div><label for="s-night">야간 광고성 정보 수신</label><div class="sub">오후 9시~오전 8시 · 광고성 정보 수신을 켜야 고를 수 있어요</div></div>
+        <span class="switch"><input type="checkbox" role="switch" id="s-night" data-consent="nightAds" ${state.user.nightAds ? 'checked' : ''} ${state.user.ads ? '' : 'disabled'}><span></span></span></div></div>
     <div class="card-box"><h3>같은 학교·회사 사람</h3>
       ${sameOrgRow('s-avoid', state.user)}
       ${state.user.verified || state.user.status === 'other' ? '' : '<a class="btn btn-ghost btn-block" href="#/profile" style="margin-top:8px">인증하러 가기</a>'}</div>
@@ -1238,28 +1555,48 @@ function renderSettings() {
       ${blocked.length ? blocked.map(p => `<div class="row-item"><span style="display:flex;gap:10px;align-items:center">${avatar(p, 'av-xs')}${esc(p.name)}</span><button class="btn btn-ghost" style="min-height:38px;padding:0 14px" type="button" data-unblock="${p.id}">차단 해제</button></div>`).join('') : '<p style="margin:0;color:var(--muted);font-size:14px">차단한 사람이 없어요.</p>'}</div>
     <div class="card-box"><h3>정보</h3>
       <div class="row-item"><a href="#/terms">이용약관</a></div>
-      <div class="row-item"><a href="#/privacy">개인정보 처리방침</a></div>
+      <div class="row-item"><a href="#/privacy"><strong>개인정보 처리방침</strong></a></div>
       <div class="row-item"><a href="#/">서비스 소개 페이지</a></div></div>
     <div class="card-box"><h3>계정</h3>
-      <p style="margin:0 0 12px;color:var(--muted);font-size:14px">체험판은 모든 정보가 이 기기에만 저장돼요.</p>
-      <button class="btn btn-danger btn-block" type="button" id="s-reset">모든 데이터 삭제하고 탈퇴</button></div>` });
+      <p style="margin:0 0 12px;color:var(--muted);font-size:14px">${SERVER ? '탈퇴하면 프로필, 사진, 매칭, 대화가 바로 지워져요.' : '체험판은 모든 정보가 이 기기에만 저장돼요.'}</p>
+      ${SERVER ? '<button class="btn btn-ghost btn-block" type="button" id="s-logout" style="margin-bottom:8px">로그아웃</button>' : ''}
+      <button class="btn btn-danger btn-block" type="button" id="s-reset">${SERVER ? '탈퇴하기' : '모든 데이터 삭제하고 탈퇴'}</button></div>` });
   const q = s => $app.querySelector(s);
   q('#s-theme').onchange = ev => { st.theme = ev.target.value; save(); applyTheme(); };
   q('#s-notify').onchange = ev => { st.notify = ev.target.checked; save(); toast(st.notify ? '알림을 켰어요.' : '알림을 껐어요.'); };
-  q('#s-mkt').onchange = ev => { state.user.marketing = ev.target.checked; save(); };
-  q('#s-avoid').onchange = ev => {
-    state.user.avoidKnown = !ev.target.checked; save();
+  const CONSENT_NAMES = { marketing: '마케팅 목적의 개인정보 이용', ads: '광고성 정보 수신', nightAds: '야간 광고성 정보 수신' };
+  $app.querySelectorAll('[data-consent]').forEach(sw => sw.onchange = async () => {
+    const key = sw.dataset.consent, val = sw.checked;
+    if (SERVER) { const r = await act(() => api('PATCH', '/api/me', { [key]: val })); if (!r) { renderSettings(); return; } applyServer(r); }
+    else { state.user[key] = val; if (key === 'ads' && !val) state.user.nightAds = false; save(); }
+    renderSettings();
+    // 정보통신망법: 수신 동의·철회 처리 결과를 바로 알려야 해요
+    toast(`${today()} ${CONSENT_NAMES[key]}${val ? '에 동의했어요.' : ' 동의를 철회했어요.'}`);
+  });
+  $app.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => openLegal(b.dataset.doc));
+  q('#s-avoid').onchange = async ev => {
+    if (SERVER) { const r = await act(() => api('PATCH', '/api/me', { avoidKnown: !ev.target.checked })); if (!r) { renderSettings(); return; } applyServer(r); }
+    else state.user.avoidKnown = !ev.target.checked;
+    save();
     const k = orgKind(state.user);
     toast(ev.target.checked ? `같은 ${k} 사람도 추천돼요. (서로 괜찮다고 한 경우만)` : `같은 ${k} 사람은 서로 보이지 않아요.`);
   };
-  $app.querySelectorAll('[data-unblock]').forEach(b => b.onclick = () => {
+  $app.querySelectorAll('[data-unblock]').forEach(b => b.onclick = async () => {
     const id = b.dataset.unblock;
-    state.blocked = state.blocked.filter(x => x !== id); save(); renderSettings();
+    if (!(await unblock(id))) return;
+    renderSettings();
     toast(`${byId(id).name}님 차단을 해제했어요.`);
   });
+  const lo = q('#s-logout');
+  if (lo) lo.onclick = async () => { await api('POST', '/api/logout', {}).catch(() => {}); signedOut('로그아웃했어요.'); };
   q('#s-reset').onclick = async () => {
     const ok = await confirmDialog({ title: '정말 탈퇴할까요?', body: '프로필, 매칭, 대화가 모두 지워지고 되돌릴 수 없어요.', ok: '삭제하고 탈퇴', danger: true });
     if (!ok) return;
+    if (SERVER) {
+      if (!(await act(() => api('DELETE', '/api/me')))) return;
+      signedOut('탈퇴했어요. 이용해 주셔서 고마워요.');
+      return;
+    }
     state = defaultState();
     try { localStorage.removeItem(STORE_KEY); } catch {}
     applyTheme(); go(''); toast('모든 데이터를 지웠어요. 이용해 주셔서 고마워요.');
@@ -1267,8 +1604,28 @@ function renderSettings() {
 }
 
 /* ---------------- 시작 ---------------- */
-applyTheme();
-route();
+// 서버에서 열렸으면 서버 모드, 파일로 열렸거나 서버가 없으면 체험판
+async function init() {
+  if (location.protocol.startsWith('http')) {
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
+      const r = await fetch('api/config', { signal: ctl.signal, credentials: 'same-origin' });
+      clearTimeout(t);
+      const cfg = r.ok && (r.headers.get('content-type') || '').includes('json') ? await r.json() : null;
+      if (cfg && cfg.mode === 'server') SERVER = cfg;
+    } catch {}
+  }
+  if (SERVER) {
+    PROFILES.length = 0;
+    state = loadPrefs();
+    applyTheme();
+    try { applyServer(await api('GET', '/api/me')); startEvents(); } catch {}
+    await handleIdentityRedirect();
+  } else state = load() || defaultState();
+  applyTheme();
+  route();
+}
+init();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
