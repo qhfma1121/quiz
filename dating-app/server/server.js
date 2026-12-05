@@ -1017,9 +1017,17 @@ const server = http.createServer(async (req, res) => {
 });
 
 if (require.main === module) {
+  // 개발 모드에서 설치 키를 정하지 않았으면, 첫 운영자 계정을 만들 수 있게 이번 실행용 키를 만들어 보여 줘요
+  if (!PROD && !(env.ADMIN_TOKEN && env.ADMIN_TOKEN.length >= 24) && adminCount() === 0) env.ADMIN_TOKEN = rid(18);
   server.listen(PORT, () => {
-    console.log(`첫눈 서버가 켜졌어요 → http://localhost:${PORT}`);
+    const lan = Object.values(require('node:os').networkInterfaces()).flat()
+      .filter(n => n && n.family === 'IPv4' && !n.internal).map(n => `http://${n.address}:${PORT}`);
+    console.log(`\n  첫눈 서버가 켜졌어요 → http://localhost:${PORT}`);
+    if (!PROD && lan.length) console.log(`  같은 와이파이의 휴대폰에서는 → ${lan.join('  또는  ')}`);
+    console.log(`  운영자 페이지 → http://localhost:${PORT}/admin.html`);
+    if (!PROD && adminCount() === 0) console.log(`  운영자 설치 키(처음 계정 만들 때 한 번만) → ${env.ADMIN_TOKEN}`);
     console.log(`  본인인증: ${ALLOW_DEV_IDENTITY ? '개발용(실제 인증 아님)' : 'PortOne'} · 메일: ${mailer.configured(env) ? 'SMTP' : '개발용(화면에 인증번호 표시)'} · 데이터: ${DATA_DIR}`);
+    console.log('  끄려면 이 창에서 Ctrl + C\n');
   });
 }
 module.exports = { server, db };
