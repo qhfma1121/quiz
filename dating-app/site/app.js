@@ -346,7 +346,7 @@ function bindIdentity(root, onResult) {
   };
 }
 /* ---------------- 이메일 인증번호 (로그인·가입·변경) ---------------- */
-// purpose 'login': 인증번호가 맞으면 바로 로그인 / 'verify': 내 메일인지 확인만 하고 표(ticket)를 받아요
+// purpose 'verify': 내 메일인지 확인하고 표(ticket)를 받아요 / 'reset': 비밀번호 찾기 (인증번호는 새 비밀번호와 함께 보내요)
 const LOGIN_EMAIL_RE = /^[^\s@"<>(),;:\\]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 function emailCodeHTML(email = '') {
   return `<div class="field"><label for="ec-email">이메일</label><input class="input" id="ec-email" type="email" inputmode="email" autocomplete="email" maxlength="254" placeholder="example@gmail.com" value="${esc(email)}"></div>
@@ -376,7 +376,7 @@ function bindEmailCode(root, { purpose, onDone }) {
       const devBox = $('#ec-dev');
       devBox.hidden = !dev;
       if (dev) devBox.innerHTML = `${SERVER ? '개발 모드라 메일을 보내지 않았어요.' : '체험판이라 실제 메일은 보내지 않아요.'} 인증번호: <strong style="color:var(--text);letter-spacing:2px">${esc(dev)}</strong>`;
-      btn.textContent = purpose === 'login' ? '로그인' : '확인';
+      btn.textContent = '확인';
       codeIn.value = ''; codeIn.focus();
       toast(`${email}로 인증번호를 보냈어요.`);
     } catch (e) { err.textContent = e.message; }
@@ -388,13 +388,12 @@ function bindEmailCode(root, { purpose, onDone }) {
     err.textContent = '';
     btn.disabled = true;
     try {
-      if (!SERVER) { if (code !== demoCode) throw new Error('인증번호가 맞지 않아요.'); return await onDone({ ticket: 'demo', email: sentTo }); }
-      if (purpose === 'login') return await onDone(await api('POST', '/api/auth/email/login', { ticket, code }));
+      if (!SERVER) { if (code !== demoCode) throw new Error('인증번호가 맞지 않아요.'); return await onDone({ ticket: 'demo', code, email: sentTo }); }
+      if (purpose === 'reset') return await onDone({ ticket, code, email: sentTo });
       const r = await api('POST', '/api/auth/email/verify', { ticket, code });
       await onDone({ ticket: r.ticket, email: sentTo });
     } catch (e) {
       err.textContent = e.message;
-      if (e.status === 404 && purpose === 'login') err.innerHTML = `${esc(e.message)} <a href="#/signup">가입하기</a>`;
     } finally { if (btn.isConnected) btn.disabled = false; }
   };
   // 메일 주소를 고치면 처음부터 다시
@@ -403,11 +402,55 @@ function bindEmailCode(root, { purpose, onDone }) {
   $('#ec-resend').onclick = send;
   [emailIn, codeIn].forEach(i => i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); btn.click(); } });
 }
+// 회원 비밀번호: 8자 이상, 영문과 숫자를 함께 (서버와 같은 규칙)
+function pwError(pw) {
+  if (pw.length < 8) return '비밀번호는 8자 이상으로 정해 주세요.';
+  if (pw.length > 64) return '비밀번호는 64자까지 쓸 수 있어요.';
+  if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return '비밀번호에 영문과 숫자를 함께 넣어 주세요.';
+  return '';
+}
+const pwFieldsHTML = (label = '비밀번호') => `<div class="field"><label for="pw-1">${label}</label><div class="pw-wrap"><input class="input" id="pw-1" type="password" autocomplete="new-password" maxlength="64" placeholder="영문과 숫자를 섞어 8자 이상"><button class="pw-eye" type="button" aria-label="비밀번호 보기" data-eye="pw-1">보기</button></div></div>
+  <div class="field"><label for="pw-2">${label} 확인</label><input class="input" id="pw-2" type="password" autocomplete="new-password" maxlength="64" placeholder="한 번 더 입력해 주세요"></div>`;
+function bindEyes(root) {
+  root.querySelectorAll('[data-eye]').forEach(b => b.onclick = () => {
+    const i = root.querySelector('#' + b.dataset.eye), show = i.type === 'password';
+    i.type = show ? 'text' : 'password'; b.textContent = show ? '숨기기' : '보기'; b.setAttribute('aria-label', show ? '비밀번호 숨기기' : '비밀번호 보기');
+  });
+}
+function newPwError(root) {
+  const a = root.querySelector('#pw-1').value, b = root.querySelector('#pw-2').value;
+  return pwError(a) || (a !== b ? '비밀번호가 서로 달라요. 다시 확인해 주세요.' : '');
+}
+// 비밀번호 찾기: 메일 인증번호 → 새 비밀번호
+function openPasswordReset(email = '') {
+  const el = openSheet(`<h2>비밀번호 찾기</h2>
+    <p class="sub" style="margin-top:-4px">가입한 이메일로 인증번호를 보내 드려요. 확인하면 새 비밀번호를 정할 수 있어요.</p>
+    <div id="rs-box">${emailCodeHTML(email)}</div>
+    <div class="sheet-actions"><button class="btn btn-ghost btn-block" type="button" id="rs-close">닫기</button></div>`, { label: '비밀번호 찾기' });
+  el.querySelector('#rs-close').onclick = closeSheet;
+  bindEmailCode(el.querySelector('#rs-box'), { purpose: 'reset', onDone: v => {
+    const box = el.querySelector('#rs-box');
+    box.innerHTML = `<p class="notice">${esc(v.email)} 확인을 마쳤어요. 새 비밀번호를 정해 주세요.</p>${pwFieldsHTML('새 비밀번호')}<div class="error" id="rs-err" role="alert"></div><button class="btn btn-primary btn-block" type="button" id="rs-go">비밀번호 바꾸고 로그인</button>`;
+    bindEyes(box);
+    box.querySelector('#pw-1').focus();
+    box.querySelector('#rs-go').onclick = async () => {
+      const err = box.querySelector('#rs-err'), e = newPwError(box);
+      if (e) { err.textContent = e; return; }
+      try {
+        await api('POST', '/api/auth/password/reset', { ticket: v.ticket, code: v.code, password: box.querySelector('#pw-1').value });
+        closeSheet(); await loggedIn('비밀번호를 바꾸고 로그인했어요. 다른 기기는 모두 로그아웃됐어요.');
+      } catch (e2) {
+        err.textContent = e2.message;
+        if (/인증번호/.test(e2.message)) { closeSheet(); openPasswordReset(v.email); toast(e2.message); }
+      }
+    };
+  } });
+}
 async function loggedIn(msg) {
   applyServer(await api('GET', '/api/me')); startEvents();
   state.draft = null; obStep = 0; save();
   go('intro');
-  setTimeout(() => toast(state.user && !state.user.loginEmail ? '로그인했어요. 설정에서 로그인 이메일을 등록해 주세요.' : msg), 300);
+  setTimeout(() => toast(state.user && (!state.user.loginEmail || !state.user.hasPassword) ? '로그인했어요. 설정에서 로그인 이메일과 비밀번호를 정해 주세요.' : msg), 300);
 }
 
 function openLegal(key) {
@@ -698,15 +741,32 @@ function renderLogin() {
   setTitle('로그인');
   $app.innerHTML = `<div class="app"><div class="ob">
     <div class="ob-head"><button class="icon-btn" type="button" id="lg-back" aria-label="홈으로">${svg(P.back, 24)}</button></div>
-    <main class="ob-body"><h2>다시 오셨군요!</h2><p class="lead">가입할 때 등록한 이메일로 인증번호를 보내 드려요. 비밀번호는 없어요.</p>
-      <div id="lg-email">${emailCodeHTML()}</div>
-      <p class="sub" style="margin-top:16px">처음이신가요? <a href="#/signup">가입하기</a></p>
+    <main class="ob-body"><h2>다시 오셨군요!</h2><p class="lead">가입할 때 등록한 이메일과 비밀번호로 로그인해요.</p>
+      <form id="lg-form" novalidate>
+        <div class="field"><label for="lg-id">이메일</label><input class="input" id="lg-id" type="email" inputmode="email" autocomplete="username" maxlength="254" placeholder="example@gmail.com"></div>
+        <div class="field"><label for="lg-pw">비밀번호</label><div class="pw-wrap"><input class="input" id="lg-pw" type="password" autocomplete="current-password" maxlength="64"><button class="pw-eye" type="button" aria-label="비밀번호 보기" data-eye="lg-pw">보기</button></div></div>
+        <div class="error" id="lg-err" role="alert"></div>
+        <button class="btn btn-primary btn-block" type="submit" id="lg-go">로그인</button>
+      </form>
+      <p class="sub" style="margin-top:14px;display:flex;justify-content:space-between;gap:8px"><button class="linkish" type="button" id="lg-forgot">비밀번호를 잊으셨나요?</button><a href="#/signup">가입하기</a></p>
       <details class="lg-alt"><summary>이메일을 쓸 수 없나요?</summary>
         <p class="sub">가입할 때 인증한 휴대폰으로 본인인증하면 로그인돼요. 로그인한 뒤 설정에서 이메일을 바꿀 수 있어요.</p>
         <div id="lg-idv">${identityHTML()}</div></details></main>
   </div></div>`;
   $app.querySelector('#lg-back').onclick = () => go('');
-  bindEmailCode($app.querySelector('#lg-email'), { purpose: 'login', onDone: () => loggedIn('로그인했어요. 다시 만나서 반가워요!') });
+  const form = $app.querySelector('#lg-form'), lgErr = $app.querySelector('#lg-err');
+  bindEyes(form);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const email = form.querySelector('#lg-id').value.trim(), password = form.querySelector('#lg-pw').value;
+    if (!LOGIN_EMAIL_RE.test(email)) { lgErr.textContent = '이메일 주소를 확인해 주세요.'; form.querySelector('#lg-id').focus(); return; }
+    if (!password) { lgErr.textContent = '비밀번호를 입력해 주세요.'; form.querySelector('#lg-pw').focus(); return; }
+    const go = form.querySelector('#lg-go'); go.disabled = true; lgErr.textContent = '';
+    try { await api('POST', '/api/auth/login', { email, password }); await loggedIn('로그인했어요. 다시 만나서 반가워요!'); }
+    catch (e2) { lgErr.textContent = e2.message; form.querySelector('#lg-pw').select(); }
+    finally { if (go.isConnected) go.disabled = false; }
+  };
+  $app.querySelector('#lg-forgot').onclick = () => openPasswordReset(form.querySelector('#lg-id').value.trim());
   bindIdentity($app.querySelector('#lg-idv'), async r => {
     if (!r.login) toast('가입된 계정이 없어요. 이어서 가입을 진행할게요.');
     await identityResult(r);
@@ -772,6 +832,7 @@ const personalityTags = p => { const d = det(p.details); return d.personality.le
 /* ================= 가입 ================= */
 const STEPS = ['agree', 'identity', 'email', 'basic', 'more', 'verify', 'interests', 'about', 'intro'];
 let obStep = 0;
+const signupPw = { a: '', b: '' }; // 비밀번호는 기기에 저장하지 않고 메모리에만 둬요
 function draft() {
   if (state.draft && !('identity' in state.draft)) state.draft.identity = null;
   if (state.draft && !state.draft.details) state.draft.details = emptyDetails();
@@ -787,7 +848,8 @@ function stepError(step, d) {
     case 'identity':
       return d.identity ? '' : '휴대폰 본인인증을 해 주세요.';
     case 'email':
-      return d.loginEmail ? '' : '로그인에 쓸 이메일을 인증해 주세요.';
+      if (!d.loginEmail) return '로그인에 쓸 이메일을 인증해 주세요.';
+      return pwError(signupPw.a) || (signupPw.a !== signupPw.b ? '비밀번호가 서로 달라요. 다시 확인해 주세요.' : '');
     case 'basic': {
       const n = d.nickname.trim();
       if (n.length < 2 || n.length > 10) return '닉네임은 2~10자로 입력해 주세요.';
@@ -836,9 +898,10 @@ function renderSignup() {
       : `<h2>휴대폰으로<br>본인인증을 해 주세요</h2><p class="lead">만 19세 이상인지 확인하고, 한 사람이 여러 계정을 만들지 못하게 하기 위해서예요.</p>${identityHTML()}`;
   } else if (step === 'email') {
     body = d.loginEmail
-      ? `<h2>로그인 이메일을<br>등록했어요</h2><p class="lead">다음부터 이 이메일로 인증번호를 받아 로그인해요.</p>
-        <div class="verify-box ok"><span class="vb-ic" aria-hidden="true">${svg(P.check, 18, 'stroke-width="3"')}</span><div><strong>${esc(d.loginEmail.email)}</strong><div class="sub">다른 회원에게는 보이지 않아요 · <button class="linkish" type="button" id="em-change">바꾸기</button></div></div></div>`
-      : `<h2>로그인에 쓸<br>이메일을 알려 주세요</h2><p class="lead">비밀번호 대신, 로그인할 때마다 이 이메일로 6자리 인증번호를 보내 드려요. 다른 회원에게는 보이지 않아요.</p>
+      ? `<h2>비밀번호를<br>정해 주세요</h2><p class="lead">다음부터 이메일과 비밀번호로 로그인해요.</p>
+        <div class="verify-box ok" style="margin-bottom:16px"><span class="vb-ic" aria-hidden="true">${svg(P.check, 18, 'stroke-width="3"')}</span><div><strong>${esc(d.loginEmail.email)}</strong><div class="sub">이메일 확인 완료 · 다른 회원에게는 보이지 않아요 · <button class="linkish" type="button" id="em-change">바꾸기</button></div></div></div>
+        ${pwFieldsHTML()}`
+      : `<h2>로그인에 쓸<br>이메일을 알려 주세요</h2><p class="lead">내 메일이 맞는지 6자리 인증번호로 확인해요. 비밀번호를 잊었을 때도 이 메일로 찾아요. 다른 회원에게는 보이지 않아요.</p>
         <div id="em-box">${emailCodeHTML()}</div>`;
   } else if (step === 'basic') {
     const idt = d.identity || {};
@@ -988,9 +1051,17 @@ function bindSignup(step, d) {
     });
   } else if (step === 'email') {
     const box = $app.querySelector('#em-box');
-    if (box) bindEmailCode(box, { purpose: 'verify', onDone: v => { d.loginEmail = v; save(); obStep++; renderSignup(); } });
+    if (box) bindEmailCode(box, { purpose: 'verify', onDone: v => { d.loginEmail = v; save(); renderSignup(); } }); // 같은 단계에서 비밀번호를 정해요
     const ch = $app.querySelector('#em-change');
     if (ch) ch.onclick = () => { d.loginEmail = null; save(); renderSignup(); };
+    const p1 = $app.querySelector('#pw-1'), p2 = $app.querySelector('#pw-2');
+    if (p1) {
+      bindEyes($app);
+      p1.value = signupPw.a; p2.value = signupPw.b;
+      p1.oninput = () => { signupPw.a = p1.value; refresh(); };
+      p2.oninput = () => { signupPw.b = p2.value; refresh(); };
+      if (!p1.value) p1.focus();
+    }
   } else if (step === 'basic') {
     const nick = $app.querySelector('#f-nick');
     nick.oninput = () => { d.nickname = nick.value; refresh(); };
@@ -1042,7 +1113,7 @@ async function finishSignup() {
     next.disabled = true; next.textContent = '가입하는 중…';
     try {
       const r = await api('POST', '/api/signup', {
-        identityToken: d.identity.token, agree: d.agree, loginTicket: d.loginEmail && d.loginEmail.ticket,
+        identityToken: d.identity.token, agree: d.agree, loginTicket: d.loginEmail && d.loginEmail.ticket, password: signupPw.a,
         emailTicket: d.verified && d.verified.ticket, sameOrgOk: d.avoidKnown === false,
         profile: { nickname: d.nickname, interestedIn: d.interestedIn, status: d.status, field: d.field, job: d.job, region: d.region,
           height: d.height === '' ? null : d.height, interests: d.interests, details: cleanDetails(d.details), bio: d.bio, photos: d.photos },
@@ -1052,6 +1123,7 @@ async function finishSignup() {
       next.disabled = false; next.textContent = '가입 완료하고 둘러보기';
       if (/본인인증/.test(e.message)) { d.identity = null; obStep = STEPS.indexOf('identity'); save(); renderSignup(); }
       else if (/이메일/.test(e.message)) { d.loginEmail = null; obStep = STEPS.indexOf('email'); save(); renderSignup(); }
+      else if (/비밀번호/.test(e.message)) { obStep = STEPS.indexOf('email'); save(); renderSignup(); }
       else if (e.status === 409) { state.draft = null; obStep = 0; save(); go('login'); }
       toast(e.message);
       return;
@@ -1067,6 +1139,7 @@ async function finishSignup() {
   const ads = !!d.agree.ads;
   state.draft = null;
   obStep = 0;
+  signupPw.a = signupPw.b = '';
   save();
   go('intro');
   setTimeout(() => toast(`${state.user.name}님, 환영해요!${ads ? ` ${today()} 광고성 정보 수신에 동의했어요.` : ' 첫 소개를 준비하고 있어요.'}`), 300);
@@ -1776,6 +1849,26 @@ function openLoginEmail() {
     closeSheet(); renderSettings(); toast('로그인 이메일을 바꿨어요.');
   } });
 }
+function openChangePassword() {
+  const has = !SERVER || state.user.hasPassword;
+  const el = openSheet(`<h2>비밀번호 ${has ? '바꾸기' : '정하기'}</h2>
+    ${has ? `<div class="field"><label for="pw-0">지금 비밀번호</label><input class="input" id="pw-0" type="password" autocomplete="current-password" maxlength="64"></div>` : ''}
+    ${pwFieldsHTML('새 비밀번호')}
+    <p class="sub">바꾸면 이 기기만 로그인된 채로 남고, 다른 기기는 모두 로그아웃돼요.</p>
+    <div class="error" id="cp-err" role="alert"></div>
+    <div class="sheet-actions row"><button class="btn btn-ghost" type="button" id="cp-close">취소</button><button class="btn btn-primary" type="button" id="cp-go">${has ? '바꾸기' : '정하기'}</button></div>`, { label: '비밀번호' });
+  bindEyes(el);
+  el.querySelector('#cp-close').onclick = closeSheet;
+  el.querySelector('#cp-go').onclick = async () => {
+    const err = el.querySelector('#cp-err'), e = newPwError(el);
+    if (e) { err.textContent = e; return; }
+    if (SERVER) {
+      try { applyServer(await api('POST', '/api/me/password', { current: has ? el.querySelector('#pw-0').value : '', next: el.querySelector('#pw-1').value })); }
+      catch (e2) { err.textContent = e2.message; return; }
+    }
+    closeSheet(); renderSettings(); toast(SERVER ? '비밀번호를 바꿨어요. 다른 기기는 모두 로그아웃됐어요.' : '체험판이라 실제로 저장하지는 않아요.');
+  };
+}
 // 로그인한 기기: 모르는 기기가 있으면 바로 로그아웃시킬 수 있어요
 const whenText = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 2 ? '지금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
 async function openDevices() {
@@ -1833,6 +1926,7 @@ function renderSettings() {
       ${SERVER ? '' : '<div class="row-item"><div><a href="admin.html">운영자 페이지 둘러보기</a><div class="sub">체험판에서는 예시 데이터로 보여요. 실제 서버에서는 운영자 토큰이 있어야 열려요.</div></div></div>'}</div>
     <div class="card-box"><h3>계정</h3>
       <div class="row-item" style="margin-bottom:8px"><div><strong>로그인 이메일</strong><div class="sub">${state.user.loginEmail ? esc(state.user.loginEmail) : '<span style="color:var(--danger)">아직 등록하지 않았어요</span>'}</div></div><button class="btn btn-ghost btn-sm" type="button" id="s-email">${state.user.loginEmail ? '바꾸기' : '등록하기'}</button></div>
+      <div class="row-item" style="margin-bottom:8px"><div><strong>비밀번호</strong><div class="sub">${!SERVER || state.user.hasPassword ? '바꾸면 다른 기기는 모두 로그아웃돼요' : '<span style="color:var(--danger)">아직 정하지 않았어요</span>'}</div></div><button class="btn btn-ghost btn-sm" type="button" id="s-pw">${!SERVER || state.user.hasPassword ? '바꾸기' : '정하기'}</button></div>
       <p style="margin:0 0 12px;color:var(--muted);font-size:14px">${SERVER ? '탈퇴하면 프로필, 사진, 매칭, 대화가 바로 지워져요.' : '체험판은 모든 정보가 이 기기에만 저장돼요.'}</p>
       ${SERVER ? '<button class="btn btn-ghost btn-block" type="button" id="s-devices" style="margin-bottom:8px">로그인한 기기 보기</button><button class="btn btn-ghost btn-block" type="button" id="s-logout" style="margin-bottom:8px">로그아웃</button>' : ''}
       <button class="btn btn-danger btn-block" type="button" id="s-reset">${SERVER ? '탈퇴하기' : '모든 데이터 삭제하고 탈퇴'}</button></div>` });
@@ -1865,6 +1959,7 @@ function renderSettings() {
     toast(`${byId(id).name}님 차단을 해제했어요.`);
   });
   q('#s-email').onclick = openLoginEmail;
+  q('#s-pw').onclick = openChangePassword;
   const dv = q('#s-devices');
   if (dv) dv.onclick = openDevices;
   const lo = q('#s-logout');

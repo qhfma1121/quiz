@@ -111,6 +111,7 @@ function limit(key, max, windowMs) {
   if (!b || b.reset < t) { buckets.set(key, { n: 1, reset: t + windowMs }); return; }
   if (++b.n > max) throw new HttpError(429, '요청이 너무 많아요. 잠시 후 다시 시도해 주세요.');
 }
+const overLimit = (key, max) => { const b = buckets.get(key); return !!b && b.reset >= now() && b.n >= max; };
 setInterval(() => { const t = now(); for (const [k, b] of buckets) if (b.reset < t) buckets.delete(k); }, 60e3).unref();
 setInterval(() => {
   const t = now();
@@ -227,7 +228,7 @@ function meJSON(u) {
     region: u.region, status: u.status, field: u.field, job: u.job, height: u.height, interests: JSON.parse(u.interests),
     bio: u.bio, prompt: { q: '요즘 빠져 있는 것', a: u.prompt || '' }, details: parseDetails(u), photos: JSON.parse(u.photos).map(n => '/api/photos/' + n),
     verified: u.verified_type ? { type: u.verified_type, domain: u.org_domain, at: u.verified_at } : null,
-    prefs: parsePrefs(u), introPause: !!u.intro_pause, loginEmail: u.email_enc ? unseal(u.email_enc) : null,
+    prefs: parsePrefs(u), introPause: !!u.intro_pause, loginEmail: u.email_enc ? unseal(u.email_enc) : null, hasPassword: !!u.pw_hash,
     avoidKnown: u.same_org_ok !== 1, marketing: !!u.marketing, ads: !!u.ads, nightAds: !!u.night_ads, joinedAt: u.created_at,
   };
 }
@@ -436,7 +437,7 @@ function takeEmailTicket(ticket, status) {
   return r;
 }
 
-// 이메일 로그인 — 비밀번호 없이, 메일로 받은 6자리 인증번호로 로그인해요
+// 이메일 인증번호 — 가입할 때 내 메일인지 확인, 비밀번호 찾기에 써요
 // 계정이 있는지는 그 메일함을 가진 사람(인증번호를 맞힌 사람)에게만 알려 줘요
 const LOGIN_EMAIL_RE = /^[^\s@"<>(),;:\\]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 const normEmail = e => String(e || '').trim().toLowerCase();
@@ -464,12 +465,41 @@ function checkLoginCode(ticket, code) {
   return r;
 }
 const verifiedLoginTicket = t => (t ? db.prepare('SELECT * FROM login_codes WHERE ticket = ? AND verified = 1 AND expires_at > ?').get(String(t), now()) : null);
-route('POST', '/api/auth/email/login', ({ req, res, body }) => {
+// 회원 비밀번호: 8자 이상, 영문과 숫자를 함께 (scrypt 해시로 저장)
+function userPasswordError(pw) {
+  if (typeof pw !== 'string' || pw.length < 8) return '비밀번호는 8자 이상으로 정해 주세요.';
+  if (pw.length > 64) return '비밀번호는 64자까지 쓸 수 있어요.';
+  if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return '비밀번호에 영문과 숫자를 함께 넣어 주세요.';
+  return '';
+}
+const USER_DUMMY_HASH = A.hashPassword('dummy-password-1');
+// 이메일 + 비밀번호 로그인. 틀리면 이메일이 틀렸는지 비밀번호가 틀렸는지 알려 주지 않아요
+route('POST', '/api/auth/login', ({ req, res, body }) => {
+  const email = normEmail(body.email);
+  // 틀린 횟수만 세요: 한 IP에서 15분에 20번, 한 이메일에 10번 틀리면 잠시 막혀요
+  const keys = [['ul:' + clientIp(req), 20], ['ulh:' + emailHash(email), 10]];
+  if (keys.some(([k, max]) => overLimit(k, max))) throw new HttpError(429, '로그인을 너무 많이 틀렸어요. 15분 뒤에 다시 시도하거나 비밀번호 찾기를 해 주세요.');
+  const u = LOGIN_EMAIL_RE.test(email) ? db.prepare('SELECT * FROM users WHERE email_hash = ?').get(emailHash(email)) : null;
+  const ok = A.checkPassword(String(body.password || '').slice(0, 64), u && u.pw_hash ? u.pw_hash : USER_DUMMY_HASH);
+  if (!u || !u.pw_hash || !ok) {
+    for (const [k, max] of keys) try { limit(k, max + 1, 15 * 60e3); } catch { /* 이미 막힘 */ }
+    throw new HttpError(401, '이메일 또는 비밀번호가 맞지 않아요.');
+  }
+  if (u.banned) throw new HttpError(403, '이용이 제한된 계정이에요. 고객센터로 문의해 주세요.');
+  startSession(req, res, u.id);
+  return { login: true };
+});
+// 비밀번호 찾기: 메일로 받은 인증번호를 맞히면 새 비밀번호로 바꾸고, 다른 기기는 모두 로그아웃돼요
+route('POST', '/api/auth/password/reset', ({ req, res, body }) => {
+  const pe = userPasswordError(body.password); if (pe) throw bad(pe);
   const r = checkLoginCode(body.ticket, body.code);
   db.prepare('DELETE FROM login_codes WHERE ticket = ?').run(r.ticket);
   const u = db.prepare('SELECT * FROM users WHERE email_hash = ?').get(r.email_hash);
   if (!u) throw new HttpError(404, '이 이메일로 가입한 계정이 없어요. 회원가입을 해 주세요.');
   if (u.banned) throw new HttpError(403, '이용이 제한된 계정이에요. 고객센터로 문의해 주세요.');
+  db.prepare('UPDATE users SET pw_hash = ?, updated_at = ? WHERE id = ?').run(A.hashPassword(body.password), now(), u.id);
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
+  buckets.delete('ulh:' + r.email_hash); // 틀려서 막혀 있던 로그인을 풀어요
   startSession(req, res, u.id);
   return { login: true };
 });
@@ -502,6 +532,8 @@ route('POST', '/api/signup', ({ req, res, body }) => {
   const photos = savePhotos(p.photos || []);
   const login = verifiedLoginTicket(body.loginTicket);
   if (!login) throw bad('로그인에 쓸 이메일 인증이 만료됐어요. 이메일을 다시 인증해 주세요.');
+  const pwe = userPasswordError(body.password); if (pwe) throw bad(pwe);
+  const pwHash = A.hashPassword(body.password);
   const mail = takeEmailTicket(body.emailTicket, o.status);
   const id = 'u_' + rid(12), t = now();
   tx(db, () => {
@@ -513,7 +545,7 @@ route('POST', '/api/signup', ({ req, res, body }) => {
       id, idt.ci_hash, idt.birth, idt.gender, o.nickname, o.interested_in, o.region, o.status, o.field, o.job, o.height, o.interests, o.bio, null, o.details, JSON.stringify(photos),
       mail ? mail.status : null, mail ? mail.domain : null, mail ? t : null, mail && body.sameOrgOk === true ? 1 : 0,
       agree.marketing ? 1 : 0, agree.ads ? 1 : 0, agree.ads && agree.nightAds ? 1 : 0, t, t, t);
-    db.prepare('UPDATE users SET email_hash = ?, email_enc = ? WHERE id = ?').run(login.email_hash, login.email_enc, id);
+    db.prepare('UPDATE users SET email_hash = ?, email_enc = ?, pw_hash = ? WHERE id = ?').run(login.email_hash, login.email_enc, pwHash, id);
     db.prepare('DELETE FROM login_codes WHERE ticket = ?').run(login.ticket);
     recordConsents(id, agree, [...REQUIRED_CONSENTS, ...OPTIONAL_CONSENTS]);
     db.prepare('DELETE FROM identities WHERE token = ?').run(idt.token);
@@ -579,6 +611,16 @@ route('POST', '/api/me/login-email', ({ req, body }) => {
   if (db.prepare('SELECT 1 FROM users WHERE email_hash = ? AND id != ?').get(r.email_hash, me.id)) throw bad('이미 다른 계정에서 쓰는 이메일이에요.');
   db.prepare('UPDATE users SET email_hash = ?, email_enc = ?, updated_at = ? WHERE id = ?').run(r.email_hash, r.email_enc, now(), me.id);
   db.prepare('DELETE FROM login_codes WHERE ticket = ?').run(r.ticket);
+  return bootstrap(getUser(me.id));
+});
+route('POST', '/api/me/password', ({ req, body }) => {
+  const me = needUser(req);
+  limit('up:' + me.id, 10, 15 * 60e3);
+  if (me.pw_hash && !A.checkPassword(String(body.current || '').slice(0, 64), me.pw_hash)) throw bad('지금 비밀번호가 맞지 않아요.');
+  const pe = userPasswordError(body.next); if (pe) throw bad(pe);
+  db.prepare('UPDATE users SET pw_hash = ?, updated_at = ? WHERE id = ?').run(A.hashPassword(body.next), now(), me.id);
+  // 비밀번호를 바꾸면 다른 기기는 모두 로그아웃돼요
+  db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(me.id, req.sessionHash);
   return bootstrap(getUser(me.id));
 });
 route('POST', '/api/me/verify', ({ req, body }) => {

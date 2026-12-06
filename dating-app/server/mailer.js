@@ -25,7 +25,7 @@ async function sendCode(env, to, code) {
 async function sendLoginCode(env, to, code) {
   await getTransport(env).sendMail({
     from: env.SMTP_FROM, to,
-    subject: `[루담] 로그인 인증번호 ${code}`,
+    subject: `[루담] 인증번호 ${code}`,
     text: `루담 인증번호: ${code}\n\n10분 안에 입력해 주세요.\n직접 요청하지 않았다면 이 메일은 무시해 주세요. 인증번호를 다른 사람에게 알려 주지 마세요. 루담은 인증번호를 절대 묻지 않아요.`,
   });
 }

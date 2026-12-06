@@ -37,6 +37,7 @@ async function owner() {
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return ownerApi;
 }
+const PW = 'rudam-pass-77';
 const AGREE = { age: true, terms: true, privacy: true, sensitive: true, marketing: false, ads: true, nightAds: false };
 const profile = (o = {}) => ({ nickname: '테스트', interestedIn: 'M', status: 'worker', field: 'IT·개발', job: '개발자', region: '서울 마포구', height: 170, interests: ['여행', '맛집', '커피'], bio: '안녕하세요 반가워요 잘 부탁해요', photos: [], ...o });
 
@@ -59,7 +60,7 @@ async function signup(api, { phone, gender, birth = '1995-05-05', interestedIn, 
     emailTicket = s.data.ticket;
   }
   const loginTicket = await verifyLoginEmail(api, `u${phone}@gmail.com`);
-  const r = await api('POST', '/api/signup', { identityToken: id.data.token, agree: AGREE, profile: profile({ interestedIn, status, field }), emailTicket, sameOrgOk, loginTicket });
+  const r = await api('POST', '/api/signup', { identityToken: id.data.token, agree: AGREE, profile: profile({ interestedIn, status, field }), emailTicket, sameOrgOk, loginTicket, password: PW });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return r.data;
 }
@@ -73,7 +74,7 @@ test('미성년자는 본인인증 단계에서 막혀요', async () => {
 test('필수 동의 없이는 가입할 수 없어요', async () => {
   const api = client();
   const id = await api('POST', '/api/identity/dev', { name: '이영희', phone: '01033334444', gender: 'F', birth: '1996-01-01' });
-  const r = await api('POST', '/api/signup', { identityToken: id.data.token, agree: { age: true, terms: true, privacy: true }, profile: profile(), loginTicket: await verifyLoginEmail(api, 'nobody1@gmail.com') });
+  const r = await api('POST', '/api/signup', { identityToken: id.data.token, agree: { age: true, terms: true, privacy: true }, profile: profile(), loginTicket: await verifyLoginEmail(api, 'nobody1@gmail.com'), password: PW });
   assert.equal(r.status, 400);
   assert.match(r.data.error, /필수/);
 });
@@ -310,36 +311,55 @@ test('대화와 신고 내용은 DB에 암호화돼서 저장돼요', async () =
   assert.ok(r && r.snapshot.messages.some(m => m.text === secret));
 });
 
-test('이메일 로그인: 인증번호 → 로그인, 틀리면 5번까지, 없는 계정은 메일 주인에게만 알려 줘요', async () => {
+test('이메일 + 비밀번호 로그인, 비밀번호 찾기·바꾸기', async () => {
   const a = client();
   await signup(a, { phone: '01090900001', gender: 'F', interestedIn: 'M' });
-  assert.equal((await a('GET', '/api/me')).data.user.loginEmail, 'u01090900001@gmail.com');
+  const me = (await a('GET', '/api/me')).data.user;
+  assert.equal(me.loginEmail, 'u01090900001@gmail.com'); assert.equal(me.hasPassword, true);
+  // 약한 비밀번호로는 가입 못 해요
+  const w = client();
+  const wid = await w('POST', '/api/identity/dev', { name: '박약함', phone: '01090900002', gender: 'M', birth: '1994-01-01' });
+  const weak = await w('POST', '/api/signup', { identityToken: wid.data.token, agree: AGREE, profile: profile(), loginTicket: await verifyLoginEmail(w, 'weak0002@gmail.com'), password: '12345678' });
+  assert.equal(weak.status, 400); assert.match(weak.data.error, /영문과 숫자/);
+  // 로그인: 대소문자·공백 상관없이, 틀리면 어느 쪽이 틀렸는지 안 알려 줘요
   const b = client();
-  const s = await b('POST', '/api/auth/email/send', { email: 'U01090900001@Gmail.com ' });
-  assert.equal(s.status, 200);
-  const wrong = await b('POST', '/api/auth/email/login', { ticket: s.data.ticket, code: '000000' === s.data.devCode ? '111111' : '000000' });
-  assert.equal(wrong.status, 400);
-  const ok = await b('POST', '/api/auth/email/login', { ticket: s.data.ticket, code: s.data.devCode });
-  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal((await b('POST', '/api/auth/login', { email: ' U01090900001@Gmail.com', password: PW })).status, 200);
   assert.equal((await b('GET', '/api/me')).status, 200);
-  // 한 번 쓴 인증번호는 다시 못 써요
-  assert.equal((await client()('POST', '/api/auth/email/login', { ticket: s.data.ticket, code: s.data.devCode })).status, 400);
-  // 5번 틀리면 그 인증번호는 끝
+  const bad1 = await client()('POST', '/api/auth/login', { email: 'u01090900001@gmail.com', password: 'wrong-pass-1' });
+  const bad2 = await client()('POST', '/api/auth/login', { email: 'nobody-here@gmail.com', password: PW });
+  assert.equal(bad1.status, 401); assert.equal(bad1.data.error, bad2.data.error);
+  // 한 이메일로 15분에 10번 넘게 틀리면 잠시 막혀요
   const c = client();
-  const s2 = await c('POST', '/api/auth/email/send', { email: 'u01090900001@gmail.com' });
-  for (let i = 0; i < 5; i++) await c('POST', '/api/auth/email/login', { ticket: s2.data.ticket, code: String(100000 + i) === s2.data.devCode ? '999999' : String(100000 + i) });
-  assert.equal((await c('POST', '/api/auth/email/login', { ticket: s2.data.ticket, code: s2.data.devCode })).status, 400);
-  // 같은 메일로는 10분에 3번까지만 보내요 (가입 1 + 위 2번)
-  assert.equal((await client()('POST', '/api/auth/email/send', { email: 'u01090900001@gmail.com' })).status, 429);
-  // 가입하지 않은 메일
+  for (let i = 0; i < 9; i++) await c('POST', '/api/auth/login', { email: 'u01090900001@gmail.com', password: 'wrong-pass-' + i });
+  assert.equal((await c('POST', '/api/auth/login', { email: 'u01090900001@gmail.com', password: 'wrong-pass-x' })).status, 429);
+  // 막혀 있으면 맞는 비밀번호도 잠시 안 돼요 → 비밀번호 찾기로 풀 수 있어요
+  assert.equal((await c('POST', '/api/auth/login', { email: 'u01090900001@gmail.com', password: PW })).status, 429);
+  // 비밀번호 찾기: 인증번호 → 새 비밀번호, 다른 기기는 로그아웃
   const d = client();
-  const s3 = await d('POST', '/api/auth/email/send', { email: 'stranger@gmail.com' });
-  const none = await d('POST', '/api/auth/email/login', { ticket: s3.data.ticket, code: s3.data.devCode });
-  assert.equal(none.status, 404);
+  const s1 = await d('POST', '/api/auth/email/send', { email: 'u01090900001@gmail.com' });
+  assert.equal((await d('POST', '/api/auth/password/reset', { ticket: s1.data.ticket, code: s1.data.devCode, password: 'short' })).status, 400);
+  const rs = await d('POST', '/api/auth/password/reset', { ticket: s1.data.ticket, code: s1.data.devCode, password: 'brand-new-pw-9' });
+  assert.equal(rs.status, 200, JSON.stringify(rs.data));
+  assert.equal((await a('GET', '/api/me')).status, 401);
+  assert.equal((await b('GET', '/api/me')).status, 401);
+  assert.equal((await d('GET', '/api/me')).status, 200);
+  // 한 번 쓴 인증번호는 다시 못 써요
+  assert.equal((await d('POST', '/api/auth/password/reset', { ticket: s1.data.ticket, code: s1.data.devCode, password: 'another-pw-10' })).status, 400);
+  // 가입하지 않은 메일로 찾기
+  const e = client();
+  const s2 = await e('POST', '/api/auth/email/send', { email: 'stranger@gmail.com' });
+  assert.equal((await e('POST', '/api/auth/password/reset', { ticket: s2.data.ticket, code: s2.data.devCode, password: 'stranger-pw-1' })).status, 404);
+  // 비밀번호 바꾸기: 지금 비밀번호가 맞아야 하고, 다른 기기는 로그아웃
+  const f = client();
+  assert.equal((await f('POST', '/api/auth/login', { email: 'u01090900001@gmail.com', password: 'brand-new-pw-9' })).status, 200);
+  assert.equal((await d('POST', '/api/me/password', { current: 'nope-nope-1', next: 'changed-pw-11' })).status, 400);
+  assert.equal((await d('POST', '/api/me/password', { current: 'brand-new-pw-9', next: 'changed-pw-11' })).status, 200);
+  assert.equal((await f('GET', '/api/me')).status, 401);
+  assert.equal((await d('GET', '/api/me')).status, 200);
   // 로그인 이메일 바꾸기 → 이미 쓰는 메일로는 가입·변경 인증이 안 돼요
-  const nt = await verifyLoginEmail(a, 'new.mail.0001@gmail.com');
-  const ch = await a('POST', '/api/me/login-email', { ticket: nt });
-  assert.equal(ch.data.user.loginEmail, 'new.mail.0001@gmail.com');
-  const s5 = await d('POST', '/api/auth/email/send', { email: 'new.mail.0001@gmail.com' });
-  assert.equal((await d('POST', '/api/auth/email/verify', { ticket: s5.data.ticket, code: s5.data.devCode })).status, 409);
+  const nt = await verifyLoginEmail(d, 'new.mail.0001@gmail.com');
+  assert.equal((await d('POST', '/api/me/login-email', { ticket: nt })).data.user.loginEmail, 'new.mail.0001@gmail.com');
+  const s5 = await e('POST', '/api/auth/email/send', { email: 'new.mail.0001@gmail.com' });
+  assert.equal((await e('POST', '/api/auth/email/verify', { ticket: s5.data.ticket, code: s5.data.devCode })).status, 409);
+  assert.equal((await client()('POST', '/api/auth/login', { email: 'new.mail.0001@gmail.com', password: 'changed-pw-11' })).status, 200);
 });
