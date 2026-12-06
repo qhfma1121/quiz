@@ -174,6 +174,12 @@ function open(dataDir) {
   if (!ucols.includes('prefs')) db.exec("ALTER TABLE users ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}'");
   if (!ucols.includes('intro_pause')) db.exec('ALTER TABLE users ADD COLUMN intro_pause INTEGER NOT NULL DEFAULT 0');
   db.exec('DROP TABLE IF EXISTS swipes'); // 스와이프 방식은 운영자 소개 방식으로 바뀌었어요
+  if (!ucols.includes('email_hash')) db.exec('ALTER TABLE users ADD COLUMN email_hash TEXT'); // 로그인 이메일: 찾기용 HMAC
+  if (!ucols.includes('email_enc')) db.exec('ALTER TABLE users ADD COLUMN email_enc TEXT');   // 로그인 이메일: 암호화한 원문 (메일 보낼 때만 씀)
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email_hash) WHERE email_hash IS NOT NULL');
+  db.exec(`CREATE TABLE IF NOT EXISTS login_codes ( -- 이메일 로그인·이메일 확인용 인증번호 (10분)
+    ticket TEXT PRIMARY KEY, email_hash TEXT NOT NULL, email_enc TEXT NOT NULL, code_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, verified INTEGER NOT NULL DEFAULT 0)`);
   const scols = db.prepare('PRAGMA table_info(sessions)').all().map(c => c.name);
   if (!scols.includes('device')) db.exec('ALTER TABLE sessions ADD COLUMN device TEXT'); // 로그인 기기 (예: iPhone · Safari)
   if (!scols.includes('ip')) db.exec('ALTER TABLE sessions ADD COLUMN ip TEXT');

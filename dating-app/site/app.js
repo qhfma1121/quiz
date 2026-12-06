@@ -301,17 +301,12 @@ async function handleIdentityRedirect() {
 }
 // 본인인증 결과: 이미 가입한 사람이면 로그인, 아니면 가입을 이어가요
 async function identityResult(r) {
-  if (r.login) {
-    applyServer(await api('GET', '/api/me')); startEvents();
-    state.draft = null; obStep = 0; save();
-    go('intro'); setTimeout(() => toast('이미 가입한 계정이 있어서 로그인했어요.'), 300);
-    return;
-  }
+  if (r.login) return loggedIn('이미 가입한 계정이 있어서 로그인했어요.');
   const d = draft();
   Object.assign(d, { identity: { token: r.token, birth: r.birth, gender: r.gender, age: r.age }, birth: r.birth, gender: r.gender });
   save();
   const agreed = CONSENTS.every(c => !c.required || d.agree[c.key]);
-  obStep = agreed ? STEPS.indexOf('basic') : 0;
+  obStep = agreed ? STEPS.indexOf('email') : 0;
   if (location.hash === '#/signup') renderSignup(); else go('signup');
 }
 function identityHTML() {
@@ -350,6 +345,71 @@ function bindIdentity(root, onResult) {
     finally { if (btn.isConnected) { btn.classList.remove('pending'); btn.disabled = false; } }
   };
 }
+/* ---------------- 이메일 인증번호 (로그인·가입·변경) ---------------- */
+// purpose 'login': 인증번호가 맞으면 바로 로그인 / 'verify': 내 메일인지 확인만 하고 표(ticket)를 받아요
+const LOGIN_EMAIL_RE = /^[^\s@"<>(),;:\\]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+function emailCodeHTML(email = '') {
+  return `<div class="field"><label for="ec-email">이메일</label><input class="input" id="ec-email" type="email" inputmode="email" autocomplete="email" maxlength="254" placeholder="example@gmail.com" value="${esc(email)}"></div>
+    <div id="ec-code-box" hidden>
+      <div class="field"><label for="ec-code">인증번호 6자리</label><input class="input" id="ec-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="메일로 받은 숫자"></div>
+      <p class="notice" id="ec-dev" hidden></p>
+      <p class="sub" style="margin:-4px 0 12px">메일이 안 보이면 스팸함을 확인해 주세요. <button class="linkish" type="button" id="ec-resend">다시 받기</button></p>
+    </div>
+    <div class="error" id="ec-err" role="alert"></div>
+    <button class="btn btn-primary btn-block" type="button" id="ec-btn">인증번호 받기</button>`;
+}
+function bindEmailCode(root, { purpose, onDone }) {
+  const $ = q => root.querySelector(q);
+  const btn = $('#ec-btn'), err = $('#ec-err'), emailIn = $('#ec-email'), codeIn = $('#ec-code');
+  let ticket = null, demoCode = null, sentTo = '';
+  const send = async () => {
+    const email = emailIn.value.trim().toLowerCase();
+    if (!LOGIN_EMAIL_RE.test(email)) { err.textContent = '이메일 주소를 확인해 주세요.'; emailIn.focus(); return; }
+    err.textContent = '';
+    btn.disabled = true;
+    try {
+      let dev = null;
+      if (SERVER) { const r = await api('POST', '/api/auth/email/send', { email }); ticket = r.ticket; dev = r.devCode; }
+      else { ticket = 'demo'; demoCode = dev = String(Math.floor(100000 + Math.random() * 900000)); }
+      sentTo = email;
+      $('#ec-code-box').hidden = false;
+      const devBox = $('#ec-dev');
+      devBox.hidden = !dev;
+      if (dev) devBox.innerHTML = `${SERVER ? '개발 모드라 메일을 보내지 않았어요.' : '체험판이라 실제 메일은 보내지 않아요.'} 인증번호: <strong style="color:var(--text);letter-spacing:2px">${esc(dev)}</strong>`;
+      btn.textContent = purpose === 'login' ? '로그인' : '확인';
+      codeIn.value = ''; codeIn.focus();
+      toast(`${email}로 인증번호를 보냈어요.`);
+    } catch (e) { err.textContent = e.message; }
+    finally { btn.disabled = false; }
+  };
+  const confirm = async () => {
+    const code = codeIn.value.trim();
+    if (!/^\d{6}$/.test(code)) { err.textContent = '메일로 받은 6자리 숫자를 입력해 주세요.'; codeIn.focus(); return; }
+    err.textContent = '';
+    btn.disabled = true;
+    try {
+      if (!SERVER) { if (code !== demoCode) throw new Error('인증번호가 맞지 않아요.'); return await onDone({ ticket: 'demo', email: sentTo }); }
+      if (purpose === 'login') return await onDone(await api('POST', '/api/auth/email/login', { ticket, code }));
+      const r = await api('POST', '/api/auth/email/verify', { ticket, code });
+      await onDone({ ticket: r.ticket, email: sentTo });
+    } catch (e) {
+      err.textContent = e.message;
+      if (e.status === 404 && purpose === 'login') err.innerHTML = `${esc(e.message)} <a href="#/signup">가입하기</a>`;
+    } finally { if (btn.isConnected) btn.disabled = false; }
+  };
+  // 메일 주소를 고치면 처음부터 다시
+  emailIn.oninput = () => { if (ticket && emailIn.value.trim().toLowerCase() !== sentTo) { ticket = null; $('#ec-code-box').hidden = true; btn.textContent = '인증번호 받기'; } };
+  btn.onclick = () => (ticket ? confirm() : send());
+  $('#ec-resend').onclick = send;
+  [emailIn, codeIn].forEach(i => i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); btn.click(); } });
+}
+async function loggedIn(msg) {
+  applyServer(await api('GET', '/api/me')); startEvents();
+  state.draft = null; obStep = 0; save();
+  go('intro');
+  setTimeout(() => toast(state.user && !state.user.loginEmail ? '로그인했어요. 설정에서 로그인 이메일을 등록해 주세요.' : msg), 300);
+}
+
 function openLegal(key) {
   const doc = LEGAL_DOCS[key];
   const s = openSheet(`<h2>${esc(doc.title)}</h2><div class="legal-body">${legalHTML(key, legalInfo())}</div>
@@ -638,12 +698,16 @@ function renderLogin() {
   setTitle('로그인');
   $app.innerHTML = `<div class="app"><div class="ob">
     <div class="ob-head"><button class="icon-btn" type="button" id="lg-back" aria-label="홈으로">${svg(P.back, 24)}</button></div>
-    <main class="ob-body"><h2>다시 오셨군요!</h2><p class="lead">가입할 때 인증한 휴대폰으로 본인인증하면 바로 로그인돼요. 비밀번호는 없어요.</p>
-      ${identityHTML()}
-      <p class="sub" style="margin-top:16px">처음이신가요? <a href="#/signup">가입하기</a></p></main>
+    <main class="ob-body"><h2>다시 오셨군요!</h2><p class="lead">가입할 때 등록한 이메일로 인증번호를 보내 드려요. 비밀번호는 없어요.</p>
+      <div id="lg-email">${emailCodeHTML()}</div>
+      <p class="sub" style="margin-top:16px">처음이신가요? <a href="#/signup">가입하기</a></p>
+      <details class="lg-alt"><summary>이메일을 쓸 수 없나요?</summary>
+        <p class="sub">가입할 때 인증한 휴대폰으로 본인인증하면 로그인돼요. 로그인한 뒤 설정에서 이메일을 바꿀 수 있어요.</p>
+        <div id="lg-idv">${identityHTML()}</div></details></main>
   </div></div>`;
   $app.querySelector('#lg-back').onclick = () => go('');
-  bindIdentity($app, async r => {
+  bindEmailCode($app.querySelector('#lg-email'), { purpose: 'login', onDone: () => loggedIn('로그인했어요. 다시 만나서 반가워요!') });
+  bindIdentity($app.querySelector('#lg-idv'), async r => {
     if (!r.login) toast('가입된 계정이 없어요. 이어서 가입을 진행할게요.');
     await identityResult(r);
   });
@@ -706,7 +770,7 @@ function detailsKV(p, mine = false) {
 const personalityTags = p => { const d = det(p.details); return d.personality.length ? `<div class="pers-tags">${d.personality.map(t => `<span class="pers">${esc(t)}</span>`).join('')}</div>` : ''; };
 
 /* ================= 가입 ================= */
-const STEPS = ['agree', 'identity', 'basic', 'more', 'verify', 'interests', 'about', 'intro'];
+const STEPS = ['agree', 'identity', 'email', 'basic', 'more', 'verify', 'interests', 'about', 'intro'];
 let obStep = 0;
 function draft() {
   if (state.draft && !('identity' in state.draft)) state.draft.identity = null;
@@ -722,6 +786,8 @@ function stepError(step, d) {
       return '';
     case 'identity':
       return d.identity ? '' : '휴대폰 본인인증을 해 주세요.';
+    case 'email':
+      return d.loginEmail ? '' : '로그인에 쓸 이메일을 인증해 주세요.';
     case 'basic': {
       const n = d.nickname.trim();
       if (n.length < 2 || n.length > 10) return '닉네임은 2~10자로 입력해 주세요.';
@@ -768,6 +834,12 @@ function renderSignup() {
       ? `<h2>본인인증을 마쳤어요</h2><p class="lead">다음 단계로 넘어가 주세요.</p>
         <div class="verify-box ok"><span class="vb-ic" aria-hidden="true">${svg(P.check, 18, 'stroke-width="3"')}</span><div><strong>휴대폰 본인인증 완료</strong><div class="sub">만 ${d.identity.age ?? calcAge(d.identity.birth)}세 · ${genderLabel(d.identity.gender)} · 이름과 번호는 저장하지 않았어요</div></div></div>`
       : `<h2>휴대폰으로<br>본인인증을 해 주세요</h2><p class="lead">만 19세 이상인지 확인하고, 한 사람이 여러 계정을 만들지 못하게 하기 위해서예요.</p>${identityHTML()}`;
+  } else if (step === 'email') {
+    body = d.loginEmail
+      ? `<h2>로그인 이메일을<br>등록했어요</h2><p class="lead">다음부터 이 이메일로 인증번호를 받아 로그인해요.</p>
+        <div class="verify-box ok"><span class="vb-ic" aria-hidden="true">${svg(P.check, 18, 'stroke-width="3"')}</span><div><strong>${esc(d.loginEmail.email)}</strong><div class="sub">다른 회원에게는 보이지 않아요 · <button class="linkish" type="button" id="em-change">바꾸기</button></div></div></div>`
+      : `<h2>로그인에 쓸<br>이메일을 알려 주세요</h2><p class="lead">비밀번호 대신, 로그인할 때마다 이 이메일로 6자리 인증번호를 보내 드려요. 다른 회원에게는 보이지 않아요.</p>
+        <div id="em-box">${emailCodeHTML()}</div>`;
   } else if (step === 'basic') {
     const idt = d.identity || {};
     body = `<h2>기본 정보를 알려 주세요</h2><p class="lead">닉네임과 나이는 프로필에 보여요. 생년월일은 공개되지 않아요.</p>
@@ -813,7 +885,7 @@ function renderSignup() {
   }
   const last = obStep === STEPS.length - 1;
   const skipVerify = step === 'verify' && d.status !== 'other' && !d.verified;
-  const hideNext = step === 'identity' && !d.identity;
+  const hideNext = (step === 'identity' && !d.identity) || (step === 'email' && !d.loginEmail);
   $app.innerHTML = `<div class="app"><div class="ob">
     <div class="ob-head">
       <button class="icon-btn" type="button" id="ob-back" aria-label="${obStep === 0 ? '홈으로' : '이전 단계'}">${svg(P.back, 24)}</button>
@@ -914,6 +986,11 @@ function bindSignup(step, d) {
       Object.assign(d, { identity: { token: r.token, birth: r.birth, gender: r.gender, age: r.age }, birth: r.birth, gender: r.gender });
       save(); obStep++; renderSignup();
     });
+  } else if (step === 'email') {
+    const box = $app.querySelector('#em-box');
+    if (box) bindEmailCode(box, { purpose: 'verify', onDone: v => { d.loginEmail = v; save(); obStep++; renderSignup(); } });
+    const ch = $app.querySelector('#em-change');
+    if (ch) ch.onclick = () => { d.loginEmail = null; save(); renderSignup(); };
   } else if (step === 'basic') {
     const nick = $app.querySelector('#f-nick');
     nick.oninput = () => { d.nickname = nick.value; refresh(); };
@@ -965,7 +1042,7 @@ async function finishSignup() {
     next.disabled = true; next.textContent = '가입하는 중…';
     try {
       const r = await api('POST', '/api/signup', {
-        identityToken: d.identity.token, agree: d.agree,
+        identityToken: d.identity.token, agree: d.agree, loginTicket: d.loginEmail && d.loginEmail.ticket,
         emailTicket: d.verified && d.verified.ticket, sameOrgOk: d.avoidKnown === false,
         profile: { nickname: d.nickname, interestedIn: d.interestedIn, status: d.status, field: d.field, job: d.job, region: d.region,
           height: d.height === '' ? null : d.height, interests: d.interests, details: cleanDetails(d.details), bio: d.bio, photos: d.photos },
@@ -974,6 +1051,7 @@ async function finishSignup() {
     } catch (e) {
       next.disabled = false; next.textContent = '가입 완료하고 둘러보기';
       if (/본인인증/.test(e.message)) { d.identity = null; obStep = STEPS.indexOf('identity'); save(); renderSignup(); }
+      else if (/이메일/.test(e.message)) { d.loginEmail = null; obStep = STEPS.indexOf('email'); save(); renderSignup(); }
       else if (e.status === 409) { state.draft = null; obStep = 0; save(); go('login'); }
       toast(e.message);
       return;
@@ -981,7 +1059,7 @@ async function finishSignup() {
   } else {
     state.user = {
       name: d.nickname.trim(), birth: d.identity.birth, age: calcAge(d.identity.birth), gender: d.identity.gender, interestedIn: d.interestedIn,
-      region: d.region, status: d.status, field: d.field, verified: d.verified, avoidKnown: d.avoidKnown !== false,
+      region: d.region, status: d.status, field: d.field, verified: d.verified, avoidKnown: d.avoidKnown !== false, loginEmail: d.loginEmail ? d.loginEmail.email : null,
       job: d.job.trim(), height: d.height ? +d.height : null, interests: d.interests, details: cleanDetails(d.details),
       bio: d.bio.trim(), photos: d.photos, marketing: !!d.agree.marketing, ads: !!d.agree.ads, nightAds: !!(d.agree.ads && d.agree.nightAds), joinedAt: Date.now(),
     };
@@ -1685,6 +1763,19 @@ function bindDual(box, lo, hi, onChange) {
   box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
 }
 
+// 로그인 이메일 등록·변경: 새 이메일로 인증번호를 받아 확인해야 바뀌어요
+function openLoginEmail() {
+  const el = openSheet(`<h2>로그인 이메일 ${state.user.loginEmail ? '바꾸기' : '등록하기'}</h2>
+    <p class="sub" style="margin-top:-4px">새 이메일로 인증번호를 보내 드려요. 확인하면 다음 로그인부터 이 이메일을 써요.</p>
+    <div id="le-box">${emailCodeHTML()}</div>
+    <div class="sheet-actions"><button class="btn btn-ghost btn-block" type="button" id="le-close">닫기</button></div>`, { label: '로그인 이메일' });
+  el.querySelector('#le-close').onclick = closeSheet;
+  bindEmailCode(el.querySelector('#le-box'), { purpose: 'verify', onDone: async v => {
+    if (SERVER) applyServer(await api('POST', '/api/me/login-email', { ticket: v.ticket }));
+    else { state.user.loginEmail = v.email; save(); }
+    closeSheet(); renderSettings(); toast('로그인 이메일을 바꿨어요.');
+  } });
+}
 // 로그인한 기기: 모르는 기기가 있으면 바로 로그아웃시킬 수 있어요
 const whenText = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 2 ? '지금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
 async function openDevices() {
@@ -1741,6 +1832,7 @@ function renderSettings() {
       <div class="row-item"><a href="#/">서비스 소개 페이지</a></div>
       ${SERVER ? '' : '<div class="row-item"><div><a href="admin.html">운영자 페이지 둘러보기</a><div class="sub">체험판에서는 예시 데이터로 보여요. 실제 서버에서는 운영자 토큰이 있어야 열려요.</div></div></div>'}</div>
     <div class="card-box"><h3>계정</h3>
+      <div class="row-item" style="margin-bottom:8px"><div><strong>로그인 이메일</strong><div class="sub">${state.user.loginEmail ? esc(state.user.loginEmail) : '<span style="color:var(--danger)">아직 등록하지 않았어요</span>'}</div></div><button class="btn btn-ghost btn-sm" type="button" id="s-email">${state.user.loginEmail ? '바꾸기' : '등록하기'}</button></div>
       <p style="margin:0 0 12px;color:var(--muted);font-size:14px">${SERVER ? '탈퇴하면 프로필, 사진, 매칭, 대화가 바로 지워져요.' : '체험판은 모든 정보가 이 기기에만 저장돼요.'}</p>
       ${SERVER ? '<button class="btn btn-ghost btn-block" type="button" id="s-devices" style="margin-bottom:8px">로그인한 기기 보기</button><button class="btn btn-ghost btn-block" type="button" id="s-logout" style="margin-bottom:8px">로그아웃</button>' : ''}
       <button class="btn btn-danger btn-block" type="button" id="s-reset">${SERVER ? '탈퇴하기' : '모든 데이터 삭제하고 탈퇴'}</button></div>` });
@@ -1772,6 +1864,7 @@ function renderSettings() {
     renderSettings();
     toast(`${byId(id).name}님 차단을 해제했어요.`);
   });
+  q('#s-email').onclick = openLoginEmail;
   const dv = q('#s-devices');
   if (dv) dv.onclick = openDevices;
   const lo = q('#s-logout');

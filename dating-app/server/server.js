@@ -38,7 +38,7 @@ const ADMIN_REQUIRE_TOTP = env.ADMIN_REQUIRE_TOTP ? env.ADMIN_REQUIRE_TOTP === '
 const MIN_AGE = 19;
 const ALLOW_DEV_IDENTITY = !identity.portoneConfigured(env) && (!PROD || env.ALLOW_DEV_IDENTITY === '1');
 if (PROD && !identity.portoneConfigured(env) && !ALLOW_DEV_IDENTITY) fail('운영 모드에서는 PortOne 본인인증 키(PORTONE_STORE_ID, PORTONE_CHANNEL_KEY, PORTONE_API_SECRET)가 필요해요.');
-if (PROD && !mailer.configured(env)) console.warn('[경고] SMTP 설정이 없어서 학교·회사 메일 인증번호를 보낼 수 없어요.');
+if (PROD && !mailer.configured(env)) fail('운영 모드에서는 메일 발송(SMTP) 설정이 필요해요. 이메일 로그인 인증번호를 보내야 해요. server/.env.example 의 SMTP_* 를 채워 주세요.');
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 const db = open(DATA_DIR);
@@ -58,7 +58,7 @@ const LEGAL = {
   company: env.COMPANY_NAME || '', ceo: env.COMPANY_CEO || '', bizNo: env.COMPANY_BIZ_NO || '',
   address: env.COMPANY_ADDRESS || '', email: env.COMPANY_EMAIL || '', phone: env.COMPANY_PHONE || '',
   privacyOfficer: env.PRIVACY_OFFICER || '', privacyEmail: env.PRIVACY_EMAIL || env.COMPANY_EMAIL || '',
-  hosting: env.HOSTING_PROVIDER || '', hostingCountry: env.HOSTING_COUNTRY || '', mailProvider: env.MAIL_PROVIDER || '',
+  hosting: env.HOSTING_PROVIDER || '', hostingCountry: env.HOSTING_COUNTRY || '', mailProvider: env.MAIL_PROVIDER || '', mailCountry: env.MAIL_COUNTRY || '',
 };
 
 /* ---------------- 공통 도우미 ---------------- */
@@ -118,6 +118,7 @@ setInterval(() => {
   db.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').run(t);
   db.prepare('DELETE FROM identities WHERE expires_at < ?').run(t);
   db.prepare('DELETE FROM email_codes WHERE expires_at < ?').run(t);
+  db.prepare('DELETE FROM login_codes WHERE expires_at < ?').run(t);
   db.prepare('DELETE FROM identity_requests WHERE created_at < ?').run(t - 3600e3);
   // 보관 기간이 끝난 기록 파기 (개인정보 처리방침 2항)
   db.prepare('DELETE FROM access_logs WHERE at < ?').run(t - 92 * 864e5);
@@ -226,7 +227,7 @@ function meJSON(u) {
     region: u.region, status: u.status, field: u.field, job: u.job, height: u.height, interests: JSON.parse(u.interests),
     bio: u.bio, prompt: { q: '요즘 빠져 있는 것', a: u.prompt || '' }, details: parseDetails(u), photos: JSON.parse(u.photos).map(n => '/api/photos/' + n),
     verified: u.verified_type ? { type: u.verified_type, domain: u.org_domain, at: u.verified_at } : null,
-    prefs: parsePrefs(u), introPause: !!u.intro_pause,
+    prefs: parsePrefs(u), introPause: !!u.intro_pause, loginEmail: u.email_enc ? unseal(u.email_enc) : null,
     avoidKnown: u.same_org_ok !== 1, marketing: !!u.marketing, ads: !!u.ads, nightAds: !!u.night_ads, joinedAt: u.created_at,
   };
 }
@@ -435,6 +436,54 @@ function takeEmailTicket(ticket, status) {
   return r;
 }
 
+// 이메일 로그인 — 비밀번호 없이, 메일로 받은 6자리 인증번호로 로그인해요
+// 계정이 있는지는 그 메일함을 가진 사람(인증번호를 맞힌 사람)에게만 알려 줘요
+const LOGIN_EMAIL_RE = /^[^\s@"<>(),;:\\]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+const normEmail = e => String(e || '').trim().toLowerCase();
+const emailHash = e => hmac('login-email:' + normEmail(e));
+route('POST', '/api/auth/email/send', async ({ req, body }) => {
+  const email = normEmail(body.email);
+  if (email.length > 254 || !LOGIN_EMAIL_RE.test(email)) throw bad('이메일 주소를 확인해 주세요.');
+  limit('le:' + clientIp(req), 30, 10 * 60e3);
+  const eh = emailHash(email);
+  limit('leh:' + eh, 3, 10 * 60e3); // 한 메일 주소로는 10분에 3번까지
+  const code = String(crypto.randomInt(100000, 1000000)), ticket = rid(18);
+  db.prepare('INSERT INTO login_codes (ticket, email_hash, email_enc, code_hash, expires_at) VALUES (?, ?, ?, ?, ?)').run(ticket, eh, seal(email), hmac('login:' + ticket + code), now() + 10 * 60e3);
+  if (mailer.configured(env)) await mailer.sendLoginCode(env, email, code);
+  else if (PROD) throw new HttpError(503, '지금은 메일을 보낼 수 없어요. 잠시 후 다시 시도해 주세요.');
+  return { ticket, devCode: mailer.configured(env) ? undefined : code };
+});
+function checkLoginCode(ticket, code) {
+  const r = db.prepare('SELECT * FROM login_codes WHERE ticket = ? AND expires_at > ?').get(str(ticket, 40), now());
+  if (!r) throw bad('인증번호가 만료됐어요. 다시 받아 주세요.');
+  if (r.tries >= 5) throw bad('5번 틀렸어요. 인증번호를 다시 받아 주세요.');
+  if (hmac('login:' + r.ticket + String(code || '').trim()) !== r.code_hash) {
+    db.prepare('UPDATE login_codes SET tries = tries + 1 WHERE ticket = ?').run(r.ticket);
+    throw bad(r.tries + 1 >= 5 ? '5번 틀렸어요. 인증번호를 다시 받아 주세요.' : `인증번호가 맞지 않아요. (${r.tries + 1}/5)`);
+  }
+  return r;
+}
+const verifiedLoginTicket = t => (t ? db.prepare('SELECT * FROM login_codes WHERE ticket = ? AND verified = 1 AND expires_at > ?').get(String(t), now()) : null);
+route('POST', '/api/auth/email/login', ({ req, res, body }) => {
+  const r = checkLoginCode(body.ticket, body.code);
+  db.prepare('DELETE FROM login_codes WHERE ticket = ?').run(r.ticket);
+  const u = db.prepare('SELECT * FROM users WHERE email_hash = ?').get(r.email_hash);
+  if (!u) throw new HttpError(404, '이 이메일로 가입한 계정이 없어요. 회원가입을 해 주세요.');
+  if (u.banned) throw new HttpError(403, '이용이 제한된 계정이에요. 고객센터로 문의해 주세요.');
+  startSession(req, res, u.id);
+  return { login: true };
+});
+// 가입·이메일 변경 전에 그 메일이 내 것인지 확인해요
+route('POST', '/api/auth/email/verify', ({ body }) => {
+  const r = checkLoginCode(body.ticket, body.code);
+  if (db.prepare('SELECT 1 FROM users WHERE email_hash = ?').get(r.email_hash)) {
+    db.prepare('DELETE FROM login_codes WHERE ticket = ?').run(r.ticket);
+    throw new HttpError(409, '이미 가입한 이메일이에요. 이 이메일로 로그인해 주세요.');
+  }
+  db.prepare('UPDATE login_codes SET verified = 1, expires_at = ? WHERE ticket = ?').run(now() + 60 * 60e3, r.ticket);
+  return { ticket: r.ticket };
+});
+
 // 가입 — 본인인증 표 + 프로필 + 동의 항목
 const REQUIRED_CONSENTS = ['age', 'terms', 'privacy', 'sensitive'];
 const OPTIONAL_CONSENTS = ['marketing', 'ads', 'nightAds'];
@@ -451,16 +500,21 @@ route('POST', '/api/signup', ({ req, res, body }) => {
   const p = body.profile || {};
   const o = cleanProfile(p);
   const photos = savePhotos(p.photos || []);
+  const login = verifiedLoginTicket(body.loginTicket);
+  if (!login) throw bad('로그인에 쓸 이메일 인증이 만료됐어요. 이메일을 다시 인증해 주세요.');
   const mail = takeEmailTicket(body.emailTicket, o.status);
   const id = 'u_' + rid(12), t = now();
   tx(db, () => {
     if (db.prepare('SELECT 1 FROM users WHERE ci_hash = ?').get(idt.ci_hash)) throw new HttpError(409, '이미 가입한 분이에요. 로그인해 주세요.');
+    if (db.prepare('SELECT 1 FROM users WHERE email_hash = ?').get(login.email_hash)) throw bad('이미 다른 계정에서 쓰는 이메일이에요. 다른 이메일을 인증해 주세요.');
     db.prepare(`INSERT INTO users (id, ci_hash, birth, gender, nickname, interested_in, region, status, field, job, height, interests, bio, prompt, details, photos,
       verified_type, org_domain, verified_at, same_org_ok, marketing, ads, night_ads, created_at, updated_at, last_seen)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       id, idt.ci_hash, idt.birth, idt.gender, o.nickname, o.interested_in, o.region, o.status, o.field, o.job, o.height, o.interests, o.bio, null, o.details, JSON.stringify(photos),
       mail ? mail.status : null, mail ? mail.domain : null, mail ? t : null, mail && body.sameOrgOk === true ? 1 : 0,
       agree.marketing ? 1 : 0, agree.ads ? 1 : 0, agree.ads && agree.nightAds ? 1 : 0, t, t, t);
+    db.prepare('UPDATE users SET email_hash = ?, email_enc = ? WHERE id = ?').run(login.email_hash, login.email_enc, id);
+    db.prepare('DELETE FROM login_codes WHERE ticket = ?').run(login.ticket);
     recordConsents(id, agree, [...REQUIRED_CONSENTS, ...OPTIONAL_CONSENTS]);
     db.prepare('DELETE FROM identities WHERE token = ?').run(idt.token);
   });
@@ -516,6 +570,15 @@ route('PATCH', '/api/me', ({ req, body }) => {
   o.updated_at = now();
   db.prepare(`UPDATE users SET ${Object.keys(o).map(k => k + ' = ?').join(', ')} WHERE id = ?`).run(...Object.values(o), me.id);
   if (Object.keys(consentChanges).length) recordConsents(me.id, consentChanges, Object.keys(consentChanges));
+  return bootstrap(getUser(me.id));
+});
+route('POST', '/api/me/login-email', ({ req, body }) => {
+  const me = needUser(req);
+  const r = verifiedLoginTicket(body.ticket);
+  if (!r) throw bad('이메일 인증이 만료됐어요. 다시 인증해 주세요.');
+  if (db.prepare('SELECT 1 FROM users WHERE email_hash = ? AND id != ?').get(r.email_hash, me.id)) throw bad('이미 다른 계정에서 쓰는 이메일이에요.');
+  db.prepare('UPDATE users SET email_hash = ?, email_enc = ?, updated_at = ? WHERE id = ?').run(r.email_hash, r.email_enc, now(), me.id);
+  db.prepare('DELETE FROM login_codes WHERE ticket = ?').run(r.ticket);
   return bootstrap(getUser(me.id));
 });
 route('POST', '/api/me/verify', ({ req, body }) => {

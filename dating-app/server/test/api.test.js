@@ -9,16 +9,19 @@ const path = require('node:path');
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'rudam-'));
 process.env.NODE_ENV = 'test';
 process.env.ADMIN_TOKEN = 'admin-token-for-tests-123456';
+process.env.TRUST_PROXY = '1'; // 테스트 사용자마다 다른 IP로 보이게 해서, 사람마다 걸리는 횟수 제한을 시험해요
 const { server } = require('../server');
 
 let base;
 test.before(() => new Promise(r => server.listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; r(); })));
 test.after(() => { server.closeAllConnections(); server.close(); });
 
+let ipN = 0;
 function client() {
   let cookie = '';
+  const ip = `10.0.${(++ipN >> 8) & 255}.${ipN & 255}`;
   return async (method, url, body, headers = {}) => {
-    const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', cookie, ...headers }, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip, cookie, ...headers }, body: body ? JSON.stringify(body) : undefined });
     const sc = r.headers.get('set-cookie');
     if (sc) cookie = sc.split(';')[0];
     const data = r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text();
@@ -37,6 +40,13 @@ async function owner() {
 const AGREE = { age: true, terms: true, privacy: true, sensitive: true, marketing: false, ads: true, nightAds: false };
 const profile = (o = {}) => ({ nickname: '테스트', interestedIn: 'M', status: 'worker', field: 'IT·개발', job: '개발자', region: '서울 마포구', height: 170, interests: ['여행', '맛집', '커피'], bio: '안녕하세요 반가워요 잘 부탁해요', photos: [], ...o });
 
+async function verifyLoginEmail(api, email) {
+  const s = await api('POST', '/api/auth/email/send', { email });
+  assert.equal(s.status, 200, JSON.stringify(s.data));
+  const v = await api('POST', '/api/auth/email/verify', { ticket: s.data.ticket, code: s.data.devCode });
+  assert.equal(v.status, 200, JSON.stringify(v.data));
+  return v.data.ticket;
+}
 async function signup(api, { phone, gender, birth = '1995-05-05', interestedIn, email, sameOrgOk, status = 'worker', field = 'IT·개발' }) {
   const id = await api('POST', '/api/identity/dev', { name: '홍길동', phone, gender, birth });
   assert.equal(id.status, 200, JSON.stringify(id.data));
@@ -48,7 +58,8 @@ async function signup(api, { phone, gender, birth = '1995-05-05', interestedIn, 
     assert.equal(c.status, 200);
     emailTicket = s.data.ticket;
   }
-  const r = await api('POST', '/api/signup', { identityToken: id.data.token, agree: AGREE, profile: profile({ interestedIn, status, field }), emailTicket, sameOrgOk });
+  const loginTicket = await verifyLoginEmail(api, `u${phone}@gmail.com`);
+  const r = await api('POST', '/api/signup', { identityToken: id.data.token, agree: AGREE, profile: profile({ interestedIn, status, field }), emailTicket, sameOrgOk, loginTicket });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return r.data;
 }
@@ -62,7 +73,7 @@ test('미성년자는 본인인증 단계에서 막혀요', async () => {
 test('필수 동의 없이는 가입할 수 없어요', async () => {
   const api = client();
   const id = await api('POST', '/api/identity/dev', { name: '이영희', phone: '01033334444', gender: 'F', birth: '1996-01-01' });
-  const r = await api('POST', '/api/signup', { identityToken: id.data.token, agree: { age: true, terms: true, privacy: true }, profile: profile() });
+  const r = await api('POST', '/api/signup', { identityToken: id.data.token, agree: { age: true, terms: true, privacy: true }, profile: profile(), loginTicket: await verifyLoginEmail(api, 'nobody1@gmail.com') });
   assert.equal(r.status, 400);
   assert.match(r.data.error, /필수/);
 });
@@ -297,4 +308,38 @@ test('대화와 신고 내용은 DB에 암호화돼서 저장돼요', async () =
   const list = await own('GET', '/api/admin/reports?status=all');
   const r = list.data.find(x => x.detail === '상세 사유 0202');
   assert.ok(r && r.snapshot.messages.some(m => m.text === secret));
+});
+
+test('이메일 로그인: 인증번호 → 로그인, 틀리면 5번까지, 없는 계정은 메일 주인에게만 알려 줘요', async () => {
+  const a = client();
+  await signup(a, { phone: '01090900001', gender: 'F', interestedIn: 'M' });
+  assert.equal((await a('GET', '/api/me')).data.user.loginEmail, 'u01090900001@gmail.com');
+  const b = client();
+  const s = await b('POST', '/api/auth/email/send', { email: 'U01090900001@Gmail.com ' });
+  assert.equal(s.status, 200);
+  const wrong = await b('POST', '/api/auth/email/login', { ticket: s.data.ticket, code: '000000' === s.data.devCode ? '111111' : '000000' });
+  assert.equal(wrong.status, 400);
+  const ok = await b('POST', '/api/auth/email/login', { ticket: s.data.ticket, code: s.data.devCode });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal((await b('GET', '/api/me')).status, 200);
+  // 한 번 쓴 인증번호는 다시 못 써요
+  assert.equal((await client()('POST', '/api/auth/email/login', { ticket: s.data.ticket, code: s.data.devCode })).status, 400);
+  // 5번 틀리면 그 인증번호는 끝
+  const c = client();
+  const s2 = await c('POST', '/api/auth/email/send', { email: 'u01090900001@gmail.com' });
+  for (let i = 0; i < 5; i++) await c('POST', '/api/auth/email/login', { ticket: s2.data.ticket, code: String(100000 + i) === s2.data.devCode ? '999999' : String(100000 + i) });
+  assert.equal((await c('POST', '/api/auth/email/login', { ticket: s2.data.ticket, code: s2.data.devCode })).status, 400);
+  // 같은 메일로는 10분에 3번까지만 보내요 (가입 1 + 위 2번)
+  assert.equal((await client()('POST', '/api/auth/email/send', { email: 'u01090900001@gmail.com' })).status, 429);
+  // 가입하지 않은 메일
+  const d = client();
+  const s3 = await d('POST', '/api/auth/email/send', { email: 'stranger@gmail.com' });
+  const none = await d('POST', '/api/auth/email/login', { ticket: s3.data.ticket, code: s3.data.devCode });
+  assert.equal(none.status, 404);
+  // 로그인 이메일 바꾸기 → 이미 쓰는 메일로는 가입·변경 인증이 안 돼요
+  const nt = await verifyLoginEmail(a, 'new.mail.0001@gmail.com');
+  const ch = await a('POST', '/api/me/login-email', { ticket: nt });
+  assert.equal(ch.data.user.loginEmail, 'new.mail.0001@gmail.com');
+  const s5 = await d('POST', '/api/auth/email/send', { email: 'new.mail.0001@gmail.com' });
+  assert.equal((await d('POST', '/api/auth/email/verify', { ticket: s5.data.ticket, code: s5.data.devCode })).status, 409);
 });

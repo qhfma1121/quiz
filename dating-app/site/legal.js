@@ -159,6 +159,7 @@ const LEGAL_DOCS = {
 <thead><tr><th>구분</th><th>항목</th><th>보유 기간</th></tr></thead>
 <tbody>
 <tr><td>휴대폰 본인인증 (필수)</td><td>연계정보(CI)를 회사의 비밀키로 변환한 값, 생년월일, 성별<br><small>이름·휴대폰 번호·통신사는 본인인증 기관이 처리하며 회사는 인증 결과 확인에만 쓰고 저장하지 않습니다.</small></td><td>탈퇴 시까지</td></tr>
+<tr><td>로그인 이메일 (필수)</td><td>이메일 주소<br><small>로그인 인증번호와 계정 관련 안내를 보내는 데만 쓰고, 암호화해서 저장하며 다른 회원에게 공개하지 않습니다.</small></td><td>탈퇴하거나 바꿀 때까지</td></tr>
 <tr><td>프로필 (필수)</td><td>닉네임, 만나고 싶은 상대(민감정보, 별도 동의), 사는 지역(시·군·구), 신분, 직종 또는 전공 계열, 직업 또는 학과, 관심사, 자기소개</td><td>탈퇴 시까지</td></tr>
 <tr><td>프로필 (선택, 입력한 경우)</td><td>사진, 키, 몸무게(공개 여부 포함), 체형, 성격, MBTI, 음주·흡연 여부, '요즘 빠져 있는 것'</td><td>탈퇴하거나 삭제할 때까지</td></tr>
 <tr><td>소속 인증 (선택)</td><td>학교·회사 메일의 도메인, 인증 일시, 같은 학교·회사 회원을 만날지 여부<br><small>메일 주소는 인증번호를 보내는 데만 쓰고 저장하지 않습니다.</small></td><td>탈퇴하거나 신분을 바꿀 때까지</td></tr>
@@ -184,7 +185,7 @@ const LEGAL_DOCS = {
 <thead><tr><th>수탁자</th><th>위탁 업무</th></tr></thead>
 <tbody>
 <tr><td>(주)코리아포트원 및 본인인증 기관(이동통신사, 본인확인기관)</td><td>휴대폰 본인인증</td></tr>
-<tr><td>{{mailProvider}}</td><td>학교·회사 메일 인증번호 발송</td></tr>
+<tr><td>{{mailProvider}}</td><td>로그인 인증번호, 학교·회사 메일 인증번호 발송</td></tr>
 <tr><td>{{hosting}}</td><td>서버 운영과 데이터 보관</td></tr>
 </tbody></table>
 <p>위탁 계약 시 개인정보가 안전하게 관리되도록 필요한 사항을 정하고 수탁자를 감독합니다. 수탁자나 위탁 업무가 바뀌면 이 방침으로 알립니다.</p>
@@ -239,7 +240,8 @@ const LEGAL_DOCS = {
 <table>
 <thead><tr><th>목적</th><th>항목</th><th>보유 기간</th></tr></thead>
 <tbody>
-<tr><td>본인 확인, 만 19세 이상 확인, 중복·부정 가입 방지</td><td>연계정보(CI) 변환값, 생년월일, 성별</td><td rowspan="3">탈퇴 시까지<br><small>(신고·이용 제한 기록, 동의 기록, 법령에 따른 보관 정보는 개인정보 처리방침에 정한 기간까지)</small></td></tr>
+<tr><td>본인 확인, 만 19세 이상 확인, 중복·부정 가입 방지</td><td>연계정보(CI) 변환값, 생년월일, 성별</td><td rowspan="4">탈퇴 시까지<br><small>(신고·이용 제한 기록, 동의 기록, 법령에 따른 보관 정보는 개인정보 처리방침에 정한 기간까지)</small></td></tr>
+<tr><td>로그인(인증번호 발송), 계정 관련 안내</td><td>이메일 주소</td></tr>
 <tr><td>프로필 공개, 운영자의 소개 상대 선정과 소개, 매칭, 회원 간 대화</td><td>닉네임, 사는 지역, 신분, 직종 또는 전공 계열, 직업 또는 학과, 관심사, 자기소개, 원하는 상대 조건(나이·거리), 이용 기록(소개와 답·매칭·메시지)<br><small>선택 입력 시: 사진, 키, 몸무게(공개하지 않으면 다른 회원에게 보이지 않음), 체형, 성격, MBTI, 음주·흡연 여부, '요즘 빠져 있는 것'</small></td></tr>
 <tr><td>소속 인증 배지, 같은 학교·회사 회원 노출 설정 (인증한 경우)</td><td>학교·회사 메일 도메인, 인증 일시<br><small>메일 주소는 발송 후 저장하지 않음</small></td></tr>
 <tr><td>신고 처리, 부정 이용 방지, 법령상 의무 이행</td><td>신고·차단 기록, 접속 IP와 접속 일시</td><td>신고 처리 후 1년 / 접속 기록 3개월</td></tr>
@@ -276,11 +278,18 @@ function legalHTML(key, info = {}) {
   if (!doc) return '';
   const e = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const company = info.company ? e(info.company) : '[회사명]';
-  const overseas = info.hostingCountry && info.hostingCountry !== '대한민국'
-    ? `회사는 서버 운영을 위해 아래와 같이 개인정보를 국외에 보관합니다. 이 이전은 서비스 계약 이행에 필요한 처리 위탁·보관으로서 「개인정보 보호법」 제28조의8 제1항 제3호에 따라 이 방침으로 알립니다. 국외 이전을 원하지 않으면 탈퇴할 수 있으나 이 경우 서비스를 이용할 수 없습니다.</p>
-      <table><tbody><tr><th>이전받는 자</th><td>${e(info.hosting)}</td></tr><tr><th>이전 국가</th><td>${e(info.hostingCountry)}</td></tr>
-      <tr><th>이전 일시와 방법</th><td>서비스 이용 시 네트워크를 통해 수시로 전송</td></tr><tr><th>이전 항목</th><td>위 2항의 개인정보 전체</td></tr>
-      <tr><th>이용 목적과 보유 기간</th><td>서버 운영과 데이터 보관 / 위 2항의 보유 기간과 같음</td></tr></tbody></table><p>`
+  // 국외 이전: 서버(해외 클라우드)와 메일 발송(예: Gmail → 미국)
+  const abroad = c => c && c !== '대한민국';
+  const xfer = (to, country, items, purpose) => `<table><tbody><tr><th>이전받는 자</th><td>${e(to)}</td></tr><tr><th>이전 국가</th><td>${e(country)}</td></tr>
+      <tr><th>이전 일시와 방법</th><td>서비스 이용 시 네트워크를 통해 수시로 전송</td></tr><tr><th>이전 항목</th><td>${items}</td></tr>
+      <tr><th>이용 목적과 보유 기간</th><td>${purpose}</td></tr></tbody></table>`;
+  const xfers = [
+    abroad(info.hostingCountry) && xfer(info.hosting, info.hostingCountry, '위 2항의 개인정보 전체', '서버 운영과 데이터 보관 / 위 2항의 보유 기간과 같음'),
+    abroad(info.mailCountry) && xfer(info.mailProvider, info.mailCountry, '로그인 이메일 주소, 학교·회사 메일 주소, 인증번호', '인증번호 메일 발송 / 발송 업체의 메일 보관 정책에 따름'),
+  ].filter(Boolean);
+  const overseas = xfers.length
+    ? `회사는 아래와 같이 개인정보를 국외로 이전합니다. 이 이전은 서비스 계약 이행에 필요한 처리 위탁·보관으로서 「개인정보 보호법」 제28조의8 제1항 제3호에 따라 이 방침으로 알립니다. 국외 이전을 원하지 않으면 탈퇴할 수 있으나 이 경우 서비스를 이용할 수 없습니다.</p>
+      ${xfers.join('')}<p>`
     : '회사는 개인정보를 국외로 이전하지 않습니다. 국외 이전이 필요해지면 이전받는 자, 국가, 항목 등을 이 방침에 미리 알리고 법령에 따라 필요한 경우 동의를 받습니다.';
   const vars = {
     company, email: info.email ? e(info.email) : '[고객센터 이메일]',

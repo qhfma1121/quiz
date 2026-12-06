@@ -635,3 +635,6 @@ h1, h2, h3 { font-weight: 800; letter-spacing: -.03em; }
 .guest-bar b { color: var(--text); }
 .guest-go { flex: none; background: var(--primary); color: var(--on-primary); font-weight: 700; font-size: 14px; padding: 9px 12px; border-radius: 12px; }
 .dev-cur { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); font-weight: 700; margin-left: 4px; vertical-align: 2px; }
+.lg-alt { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 16px; }
+.lg-alt summary { cursor: pointer; font-weight: 600; color: var(--muted); font-size: 15px; }
+.lg-alt[open] summary { margin-bottom: 12px; }
