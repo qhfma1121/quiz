@@ -22,6 +22,7 @@ loadDotEnv(path.join(__dirname, '.env'));
 const env = process.env;
 const PROD = env.NODE_ENV === 'production';
 const PORT = +env.PORT || 8080;
+const HOST = env.HOST || undefined; // 127.0.0.1 이면 같은 컴퓨터(터널)에서만 접속돼요
 const SITE_DIR = path.resolve(__dirname, '..', 'site');
 const DATA_DIR = path.resolve(env.DATA_DIR || path.join(__dirname, 'data'));
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
@@ -269,7 +270,8 @@ setInterval(() => { for (const set of streams.values()) for (const res of set) r
 
 /* ---------------- 세션 ---------------- */
 function isHttps(req) { return req.socket.encrypted || (TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https'); }
-function clientIp(req) { return (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress || ''; }
+// 프록시 뒤에서는 X-Forwarded-For 의 맨 오른쪽 값(프록시가 직접 붙인 값)만 믿어요. 맨 왼쪽 값은 접속한 사람이 마음대로 넣을 수 있어요.
+function clientIp(req) { return (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',').map(x => x.trim()).filter(Boolean).pop()) || req.socket.remoteAddress || ''; }
 function parseCookies(req) {
   const o = {};
   for (const part of String(req.headers.cookie || '').split(';')) { const i = part.indexOf('='); if (i > 0) o[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); }
@@ -933,7 +935,8 @@ route('GET', '/api/admin/logs', ({ req }) => {
 
 /* ---------------- HTTP 서버 ---------------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.md': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
-function securityHeaders(res) {
+function securityHeaders(req, res) {
+  if (isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -958,8 +961,10 @@ function readBody(req, max = 6 * 1024 * 1024) {
   });
 }
 function serveStatic(req, res, pathname) {
-  let file = path.normalize(path.join(SITE_DIR, decodeURIComponent(pathname)));
-  if (!file.startsWith(SITE_DIR)) { res.writeHead(403); return res.end(); }
+  let decoded;
+  try { decoded = decodeURIComponent(pathname); } catch { res.writeHead(400); return res.end(); }
+  let file = path.normalize(path.join(SITE_DIR, decoded));
+  if (file !== SITE_DIR && !file.startsWith(SITE_DIR + path.sep)) { res.writeHead(403); return res.end(); }
   if (pathname === '/' || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(SITE_DIR, 'index.html');
   const ext = path.extname(file);
   res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=300' });
@@ -967,7 +972,7 @@ function serveStatic(req, res, pathname) {
 }
 
 const server = http.createServer(async (req, res) => {
-  securityHeaders(res);
+  securityHeaders(req, res);
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   try {
@@ -978,7 +983,9 @@ const server = http.createServer(async (req, res) => {
     // 다른 사이트에서 보낸 요청 막기 (CSRF)
     if (req.method !== 'GET') {
       const origin = req.headers.origin;
-      if (origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, '허용되지 않은 요청이에요.');
+      let originHost = null;
+      if (origin) { try { originHost = new URL(origin).host; } catch {} }
+      if (origin && originHost !== req.headers.host) throw new HttpError(403, '허용되지 않은 요청이에요.');
       if (!String(req.headers['content-type'] || '').startsWith('application/json') && req.method !== 'DELETE') throw bad('요청 형식이 올바르지 않아요.');
     }
     // 사진은 로그인한 사람만 볼 수 있어요
@@ -992,6 +999,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/events' && req.method === 'GET') {
       const me = needUser(req);
+      if ((streams.get(me.id)?.size || 0) >= 5) throw new HttpError(429, '열린 창이 너무 많아요. 다른 창을 닫고 다시 시도해 주세요.');
       logAccess(req, me.id, 'connect');
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.write('retry: 3000\n\n');
@@ -1019,11 +1027,11 @@ const server = http.createServer(async (req, res) => {
 if (require.main === module) {
   // 개발 모드에서 설치 키를 정하지 않았으면, 첫 운영자 계정을 만들 수 있게 이번 실행용 키를 만들어 보여 줘요
   if (!PROD && !(env.ADMIN_TOKEN && env.ADMIN_TOKEN.length >= 24) && adminCount() === 0) env.ADMIN_TOKEN = rid(18);
-  server.listen(PORT, () => {
+  server.listen(PORT, HOST, () => {
     const lan = Object.values(require('node:os').networkInterfaces()).flat()
       .filter(n => n && n.family === 'IPv4' && !n.internal).map(n => `http://${n.address}:${PORT}`);
     console.log(`\n  루담 서버가 켜졌어요 → http://localhost:${PORT}`);
-    if (!PROD && lan.length) console.log(`  같은 와이파이의 휴대폰에서는 → ${lan.join('  또는  ')}`);
+    if (!PROD && lan.length && !HOST) console.log(`  같은 와이파이의 휴대폰에서는 → ${lan.join('  또는  ')}`);
     console.log(`  운영자 페이지 → http://localhost:${PORT}/admin.html`);
     if (!PROD && adminCount() === 0) console.log(`  운영자 설치 키(처음 계정 만들 때 한 번만) → ${env.ADMIN_TOKEN}`);
     console.log(`  본인인증: ${ALLOW_DEV_IDENTITY ? '개발용(실제 인증 아님)' : 'PortOne'} · 메일: ${mailer.configured(env) ? 'SMTP' : '개발용(화면에 인증번호 표시)'} · 데이터: ${DATA_DIR}`);

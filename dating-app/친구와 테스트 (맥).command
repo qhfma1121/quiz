@@ -16,7 +16,7 @@ if ! command -v cloudflared > /dev/null; then
       || { echo "  내려받지 못했어요. 인터넷 연결을 확인하고 다시 실행해 주세요."; exit 1; }
   fi
 fi
-(cd server && node --disable-warning=ExperimentalWarning server.js) &
+(cd server && HOST=127.0.0.1 TRUST_PROXY=1 node --disable-warning=ExperimentalWarning server.js) &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null' EXIT
 sleep 3
@@ -27,4 +27,4 @@ echo "   그 주소를 친구에게 보내면 돼요. 이 창을 닫으면 접�
 echo "   운영자 설치 키는 위쪽 서버 안내에 나와 있어요."
 echo "  ============================================================"
 echo ""
-"$CF" tunnel --no-autoupdate --url http://localhost:8080
+"$CF" tunnel --no-autoupdate --url http://127.0.0.1:8080

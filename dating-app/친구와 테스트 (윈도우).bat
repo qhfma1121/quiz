@@ -20,6 +20,9 @@ if not exist "tools\cloudflared.exe" (
     exit /b
   )
 )
+rem 터널로만 들어오게 내 컴퓨터 안(127.0.0.1)에서만 받고, 터널이 알려 주는 실제 접속 IP를 써요
+set HOST=127.0.0.1
+set TRUST_PROXY=1
 start "루담 서버" cmd /k "cd /d ""%~dp0server"" && node --disable-warning=ExperimentalWarning server.js"
 timeout /t 3 > nul
 echo.
@@ -29,5 +32,5 @@ echo   그 주소를 친구에게 보내면 돼요. 이 창을 닫으면 접속�
 echo   운영자 설치 키는 '루담 서버' 창에 나와 있어요.
 echo  ============================================================
 echo.
-"tools\cloudflared.exe" tunnel --no-autoupdate --url http://localhost:8080
+"tools\cloudflared.exe" tunnel --no-autoupdate --url http://127.0.0.1:8080
 pause
