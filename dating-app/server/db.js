@@ -174,6 +174,12 @@ function open(dataDir) {
   if (!ucols.includes('prefs')) db.exec("ALTER TABLE users ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}'");
   if (!ucols.includes('intro_pause')) db.exec('ALTER TABLE users ADD COLUMN intro_pause INTEGER NOT NULL DEFAULT 0');
   db.exec('DROP TABLE IF EXISTS swipes'); // 스와이프 방식은 운영자 소개 방식으로 바뀌었어요
+  const scols = db.prepare('PRAGMA table_info(sessions)').all().map(c => c.name);
+  if (!scols.includes('device')) db.exec('ALTER TABLE sessions ADD COLUMN device TEXT'); // 로그인 기기 (예: iPhone · Safari)
+  if (!scols.includes('ip')) db.exec('ALTER TABLE sessions ADD COLUMN ip TEXT');
+  if (!scols.includes('last_used')) db.exec('ALTER TABLE sessions ADD COLUMN last_used INTEGER');
+  const ascols = db.prepare('PRAGMA table_info(admin_sessions)').all().map(c => c.name);
+  if (!ascols.includes('last_used')) db.exec('ALTER TABLE admin_sessions ADD COLUMN last_used INTEGER');
   const cols = db.prepare('PRAGMA table_info(admin_logs)').all().map(c => c.name);
   if (!cols.includes('admin_id')) db.exec('ALTER TABLE admin_logs ADD COLUMN admin_id TEXT');
   return db;

@@ -1685,6 +1685,28 @@ function bindDual(box, lo, hi, onChange) {
   box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
 }
 
+// 로그인한 기기: 모르는 기기가 있으면 바로 로그아웃시킬 수 있어요
+const whenText = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 2 ? '지금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
+async function openDevices() {
+  const list = await act(() => api('GET', '/api/me/sessions'));
+  if (!list) return;
+  const others = list.filter(s => !s.current);
+  const el = openSheet(`<h2>로그인한 기기</h2>
+    <p class="sub" style="margin-top:-4px">모르는 기기가 있으면 로그아웃시키고, 고객센터에 알려 주세요. 30일 동안 쓰지 않은 기기는 자동으로 로그아웃돼요.</p>
+    ${list.map(s => `<div class="row-item"><div><strong>${esc(s.device)}</strong>${s.current ? ' <span class="dev-cur">이 기기</span>' : ''}<div class="sub">${esc(whenText(s.lastUsed))} 사용 · ${esc(s.ip || '')}</div></div>${s.current ? '' : `<button class="btn btn-ghost btn-sm" type="button" data-out="${esc(s.id)}">로그아웃</button>`}</div>`).join('')}
+    <div class="sheet-actions">${others.length ? '<button class="btn btn-danger btn-block" type="button" id="dv-all">다른 기기 모두 로그아웃</button>' : ''}<button class="btn btn-ghost btn-block" type="button" id="dv-close">닫기</button></div>`, { label: '로그인한 기기' });
+  el.querySelector('#dv-close').onclick = closeSheet;
+  el.querySelectorAll('[data-out]').forEach(b => b.onclick = async () => {
+    if (!(await act(() => api('DELETE', '/api/me/sessions/' + b.dataset.out)))) return;
+    closeSheet(); toast('그 기기를 로그아웃시켰어요.'); openDevices();
+  });
+  const all = el.querySelector('#dv-all');
+  if (all) all.onclick = async () => {
+    const r = await act(() => api('POST', '/api/me/sessions/others', {}));
+    if (!r) return;
+    closeSheet(); toast(`다른 기기 ${r.n}대를 로그아웃시켰어요.`);
+  };
+}
 function renderSettings() {
   setTitle('설정');
   const st = state.settings;
@@ -1720,7 +1742,7 @@ function renderSettings() {
       ${SERVER ? '' : '<div class="row-item"><div><a href="admin.html">운영자 페이지 둘러보기</a><div class="sub">체험판에서는 예시 데이터로 보여요. 실제 서버에서는 운영자 토큰이 있어야 열려요.</div></div></div>'}</div>
     <div class="card-box"><h3>계정</h3>
       <p style="margin:0 0 12px;color:var(--muted);font-size:14px">${SERVER ? '탈퇴하면 프로필, 사진, 매칭, 대화가 바로 지워져요.' : '체험판은 모든 정보가 이 기기에만 저장돼요.'}</p>
-      ${SERVER ? '<button class="btn btn-ghost btn-block" type="button" id="s-logout" style="margin-bottom:8px">로그아웃</button>' : ''}
+      ${SERVER ? '<button class="btn btn-ghost btn-block" type="button" id="s-devices" style="margin-bottom:8px">로그인한 기기 보기</button><button class="btn btn-ghost btn-block" type="button" id="s-logout" style="margin-bottom:8px">로그아웃</button>' : ''}
       <button class="btn btn-danger btn-block" type="button" id="s-reset">${SERVER ? '탈퇴하기' : '모든 데이터 삭제하고 탈퇴'}</button></div>` });
   const q = s => $app.querySelector(s);
   q('#s-prefs').onclick = openPrefs;
@@ -1750,6 +1772,8 @@ function renderSettings() {
     renderSettings();
     toast(`${byId(id).name}님 차단을 해제했어요.`);
   });
+  const dv = q('#s-devices');
+  if (dv) dv.onclick = openDevices;
   const lo = q('#s-logout');
   if (lo) lo.onclick = async () => { await api('POST', '/api/logout', {}).catch(() => {}); signedOut('로그아웃했어요.'); };
   q('#s-reset').onclick = async () => {

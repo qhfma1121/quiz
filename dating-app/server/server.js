@@ -30,7 +30,11 @@ const SECRET = env.APP_SECRET || (PROD ? '' : 'dev-secret-change-me');
 if (!SECRET || SECRET.length < 16) fail('APP_SECRET(16자 이상)를 설정해 주세요.');
 const TRUST_PROXY = env.TRUST_PROXY === '1';
 const CONSENT_VERSION = '2026-12-05';
-const SESSION_DAYS = 90;
+const SESSION_DAYS = 30;      // 이 기간 동안 쓰지 않으면 자동 로그아웃
+const SESSION_MAX_DAYS = 180; // 계속 써도 이 기간이 지나면 다시 본인인증
+const ADMIN_IDLE_MIN = 30;    // 운영자: 30분 동안 아무것도 안 하면 로그아웃
+// 운영 모드에서는 2단계 인증을 켠 운영자만 회원 정보를 볼 수 있어요
+const ADMIN_REQUIRE_TOTP = env.ADMIN_REQUIRE_TOTP ? env.ADMIN_REQUIRE_TOTP === '1' : PROD;
 const MIN_AGE = 19;
 const ALLOW_DEV_IDENTITY = !identity.portoneConfigured(env) && (!PROD || env.ALLOW_DEV_IDENTITY === '1');
 if (PROD && !identity.portoneConfigured(env) && !ALLOW_DEV_IDENTITY) fail('운영 모드에서는 PortOne 본인인증 키(PORTONE_STORE_ID, PORTONE_CHANNEL_KEY, PORTONE_API_SECRET)가 필요해요.');
@@ -38,6 +42,13 @@ if (PROD && !mailer.configured(env)) console.warn('[경고] SMTP 설정이 없�
 
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 const db = open(DATA_DIR);
+// 암호화 전에 저장된 대화·신고가 있으면 한 번 암호화해 둬요
+{
+  const enc = db.prepare('UPDATE messages SET text = ? WHERE id = ?');
+  for (const r of db.prepare("SELECT id, text FROM messages WHERE text NOT LIKE 'e1:%'").all()) enc.run(seal(r.text), r.id);
+  const encR = db.prepare('UPDATE reports SET snapshot = ?, detail = ? WHERE id = ?');
+  for (const r of db.prepare("SELECT id, snapshot, detail FROM reports WHERE snapshot NOT LIKE 'e1:%'").all()) encR.run(seal(r.snapshot), r.detail ? seal(r.detail) : r.detail, r.id);
+}
 
 // 사이트와 같은 목록(관심사·지역·직종 등)을 쓰기 위해 site/data.js 를 읽어요
 const SHARED = vm.runInNewContext(fs.readFileSync(path.join(SITE_DIR, 'data.js'), 'utf8') +
@@ -64,6 +75,22 @@ const rid = (n = 16) => crypto.randomBytes(n).toString('base64url');
 const hmac = v => crypto.createHmac('sha256', SECRET).update(String(v)).digest('hex');
 const sha = v => crypto.createHash('sha256').update(String(v)).digest('hex');
 const pair = (x, y) => (x < y ? [x, y] : [y, x]);
+// 대화 내용·신고 내용은 DB에 암호화해서 저장해요 (AES-256-GCM). DB 파일이나 백업이 새어 나가도 읽을 수 없어요.
+// 키는 APP_SECRET 에서 만들어요. APP_SECRET 을 바꾸면 예전 대화는 읽을 수 없게 돼요.
+const DATA_KEY = Buffer.from(crypto.hkdfSync('sha256', SECRET, 'rudam', 'data-encryption-v1', 32));
+function seal(text) {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', DATA_KEY, iv);
+  const ct = Buffer.concat([c.update(String(text), 'utf8'), c.final()]);
+  return 'e1:' + Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64');
+}
+function unseal(v) {
+  if (typeof v !== 'string' || !v.startsWith('e1:')) return v;
+  try {
+    const b = Buffer.from(v.slice(3), 'base64'), d = crypto.createDecipheriv('aes-256-gcm', DATA_KEY, b.subarray(0, 12));
+    d.setAuthTag(b.subarray(12, 28));
+    return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
+  } catch { return '(읽을 수 없는 내용)'; }
+}
 function calcAge(birth) {
   const b = new Date(birth + 'T00:00:00+09:00');
   if (isNaN(b)) return null;
@@ -251,7 +278,7 @@ function bootstrap(me) {
     people[other] = personJSON(u, me);
     const myRead = m.a === me.id ? m.read_a : m.read_b;
     const msgs = db.prepare('SELECT sender, text, at FROM messages WHERE a = ? AND b = ? ORDER BY id DESC LIMIT 200').all(m.a, m.b).reverse();
-    messages[other] = msgs.map(x => ({ from: x.sender === me.id ? 'me' : 'them', text: x.text, at: x.at }));
+    messages[other] = msgs.map(x => ({ from: x.sender === me.id ? 'me' : 'them', text: unseal(x.text), at: x.at }));
     matches[other] = { at: m.created_at, unread: msgs.filter(x => x.sender !== me.id && x.at > myRead).length, seen: myRead > 0 };
   }
   for (const id of blocked) if (!people[id]) { const u = getUser(id); if (u) people[id] = personJSON(u, me); }
@@ -280,11 +307,20 @@ function parseCookies(req) {
 function logAccess(req, userId, kind) {
   db.prepare('INSERT INTO access_logs (user_id, ip, kind, at) VALUES (?, ?, ?, ?)').run(userId, clientIp(req), kind, now());
 }
+// 브라우저 정보에서 '아이폰 · Safari' 같은 기기 이름만 뽑아요 (전체 문자열은 저장하지 않아요)
+function deviceLabel(req) {
+  const ua = String(req.headers['user-agent'] || '');
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '알 수 없는 기기';
+  const br = /SamsungBrowser/.test(ua) ? '삼성 인터넷' : /KAKAOTALK/i.test(ua) ? '카카오톡' : /NAVER/.test(ua) ? '네이버' : /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return br ? `${os} · ${br}` : os;
+}
+const maskIp = ip => { const v4 = /(\d+)\.(\d+)\.\d+\.\d+$/.exec(ip || ''); return v4 ? `${v4[1]}.${v4[2]}.*.*` : ip ? String(ip).split(':').slice(0, 3).join(':') + ':…' : ''; };
 function startSession(req, res, userId) {
   logAccess(req, userId, 'login');
-  const token = rid(32);
-  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha(token), userId, now(), now() + SESSION_DAYS * 864e5);
-  res.setHeader('Set-Cookie', `sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}`);
+  const token = rid(32), t = now();
+  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, device, ip, last_used) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(sha(token), userId, t, t + SESSION_DAYS * 864e5, deviceLabel(req), clientIp(req), t);
+  res.setHeader('Set-Cookie', `sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_DAYS * 86400}${isHttps(req) ? '; Secure' : ''}`);
 }
 function endSession(req, res) {
   const t = parseCookies(req).sid;
@@ -294,8 +330,16 @@ function endSession(req, res) {
 function currentUser(req) {
   const t = parseCookies(req).sid;
   if (!t) return null;
-  const s = db.prepare('SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?').get(sha(t), now());
+  const h = sha(t), tn = now();
+  const s = db.prepare('SELECT user_id, created_at, last_used FROM sessions WHERE token_hash = ? AND expires_at > ?').get(h, tn);
   if (!s) return null;
+  if (tn - s.created_at > SESSION_MAX_DAYS * 864e5) { db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(h); return null; }
+  // 쓰는 동안은 로그인이 이어져요 (한 시간에 한 번만 기록)
+  if (!s.last_used || tn - s.last_used > 3600e3) {
+    db.prepare('UPDATE sessions SET last_used = ?, ip = ?, expires_at = ? WHERE token_hash = ?')
+      .run(tn, clientIp(req), Math.min(tn + SESSION_DAYS * 864e5, s.created_at + SESSION_MAX_DAYS * 864e5), h);
+  }
+  req.sessionHash = h;
   const u = getUser(s.user_id);
   if (u && (!u.last_seen || now() - u.last_seen > 60e3)) db.prepare('UPDATE users SET last_seen = ? WHERE id = ?').run(now(), u.id);
   return u || null;
@@ -425,6 +469,26 @@ route('POST', '/api/signup', ({ req, res, body }) => {
 });
 
 route('POST', '/api/logout', ({ req, res }) => { endSession(req, res); return { ok: true }; });
+// 로그인한 기기 보기 · 다른 기기 로그아웃
+const sessionId = h => h.slice(0, 16);
+route('GET', '/api/me/sessions', ({ req }) => {
+  const me = needUser(req);
+  return db.prepare('SELECT token_hash, device, ip, created_at, last_used FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_used DESC').all(me.id, now())
+    .map(s => ({ id: sessionId(s.token_hash), device: s.device || '알 수 없는 기기', ip: maskIp(s.ip), createdAt: s.created_at, lastUsed: s.last_used || s.created_at, current: s.token_hash === req.sessionHash }));
+});
+route('DELETE', '/api/me/sessions/:id', ({ req, params }) => {
+  const me = needUser(req);
+  const s = db.prepare('SELECT token_hash FROM sessions WHERE user_id = ? AND substr(token_hash, 1, 16) = ?').get(me.id, String(params.id));
+  if (!s) throw new HttpError(404, '이미 로그아웃된 기기예요.');
+  if (s.token_hash === req.sessionHash) throw bad('지금 쓰는 기기는 설정의 로그아웃으로 나가 주세요.');
+  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(s.token_hash);
+  return { ok: true };
+});
+route('POST', '/api/me/sessions/others', ({ req }) => {
+  const me = needUser(req);
+  const n = db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(me.id, req.sessionHash).changes;
+  return { ok: true, n };
+});
 route('GET', '/api/me', ({ req }) => bootstrap(needUser(req)));
 
 route('PATCH', '/api/me', ({ req, body }) => {
@@ -521,7 +585,7 @@ route('POST', '/api/matches/:id/messages', ({ req, params, body }) => {
   const text = str(body.text, 500);
   if (!text) throw bad('메시지를 입력해 주세요.');
   const at = now();
-  db.prepare('INSERT INTO messages (a, b, sender, text, at) VALUES (?, ?, ?, ?, ?)').run(m.a, m.b, me.id, text, at);
+  db.prepare('INSERT INTO messages (a, b, sender, text, at) VALUES (?, ?, ?, ?, ?)').run(m.a, m.b, me.id, seal(text), at);
   db.prepare(`UPDATE matches SET ${m.a === me.id ? 'read_a' : 'read_b'} = ? WHERE a = ? AND b = ?`).run(at, m.a, m.b);
   push(params.id, { type: 'message', with: me.id, message: { from: 'them', text, at } });
   return { message: { from: 'me', text, at } };
@@ -556,10 +620,10 @@ route('POST', '/api/reports', ({ req, body }) => {
   if (!REPORT_REASONS.includes(body.reason)) throw bad('신고 사유를 선택해 주세요.');
   const [a, b] = pair(me.id, target.id);
   const msgs = db.prepare('SELECT sender, text, at FROM messages WHERE a = ? AND b = ? ORDER BY id DESC LIMIT 50').all(a, b).reverse()
-    .map(x => ({ from: x.sender === me.id ? 'reporter' : 'target', text: x.text, at: x.at }));
+    .map(x => ({ from: x.sender === me.id ? 'reporter' : 'target', text: unseal(x.text), at: x.at }));
   const snapshot = { profile: { nickname: target.nickname, bio: target.bio, job: target.job, photos: JSON.parse(target.photos) }, messages: msgs };
   db.prepare('INSERT INTO reports (reporter, target, target_ci_hash, reason, detail, snapshot, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(me.id, target.id, target.ci_hash, body.reason, str(body.detail, 500), JSON.stringify(snapshot), now());
+    .run(me.id, target.id, target.ci_hash, body.reason, str(body.detail, 500) ? seal(str(body.detail, 500)) : '', seal(JSON.stringify(snapshot)), now());
   db.prepare('INSERT OR IGNORE INTO blocks (user_id, target_id, at) VALUES (?, ?, ?)').run(me.id, target.id, now());
   push(target.id, { type: 'gone', id: me.id });
   return { ok: true };
@@ -574,24 +638,28 @@ function adminLog(req, adminId, action, target) {
 function currentAdmin(req) {
   const t = parseCookies(req).asid;
   if (!t) return null;
-  const s = db.prepare('SELECT admin_id FROM admin_sessions WHERE token_hash = ? AND expires_at > ?').get(sha(t), now());
+  const h = sha(t), tn = now();
+  const s = db.prepare('SELECT admin_id, created_at, last_used FROM admin_sessions WHERE token_hash = ? AND expires_at > ?').get(h, tn);
   if (!s) return null;
+  if (tn - (s.last_used || s.created_at) > ADMIN_IDLE_MIN * 60e3) { db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(h); return null; }
+  if (!s.last_used || tn - s.last_used > 30e3) db.prepare('UPDATE admin_sessions SET last_used = ? WHERE token_hash = ?').run(tn, h);
   return db.prepare('SELECT * FROM admins WHERE id = ? AND disabled = 0').get(s.admin_id) || null;
 }
 function needAdmin(req, perm, action, target) {
   const a = currentAdmin(req);
   if (!a) throw new HttpError(401, '다시 로그인해 주세요.');
+  if (perm && ADMIN_REQUIRE_TOTP && !a.totp_enabled) throw new HttpError(403, '회원 정보를 보려면 먼저 내 계정에서 2단계 인증을 켜 주세요.');
   if (perm && !A.can(a.role, perm)) throw new HttpError(403, '이 작업을 할 권한이 없어요.');
   if (action) adminLog(req, a.id, action, target);
   return a;
 }
 function startAdminSession(req, res, admin) {
   const token = rid(32);
-  db.prepare('INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(sha(token), admin.id, now(), now() + ADMIN_HOURS * 3600e3);
+  db.prepare('INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at, last_used) VALUES (?, ?, ?, ?, ?)').run(sha(token), admin.id, now(), now() + ADMIN_HOURS * 3600e3, now());
   db.prepare('UPDATE admins SET last_login = ? WHERE id = ?').run(now(), admin.id);
   res.setHeader('Set-Cookie', adminCookie(req, token, ADMIN_HOURS * 3600));
 }
-const adminJSON = a => ({ id: a.id, username: a.username, role: a.role, roleLabel: A.ROLES[a.role].label, perms: A.ROLES[a.role].can, totp: !!a.totp_enabled });
+const adminJSON = a => ({ id: a.id, username: a.username, role: a.role, roleLabel: A.ROLES[a.role].label, perms: A.ROLES[a.role].can, totp: !!a.totp_enabled, totpRequired: ADMIN_REQUIRE_TOTP });
 const USERNAME_RE = /^[a-z0-9_.-]{3,20}$/;
 const adminCount = () => db.prepare('SELECT COUNT(*) n FROM admins').get().n;
 const ownerCount = () => db.prepare("SELECT COUNT(*) n FROM admins WHERE role = 'owner' AND disabled = 0").get().n;
@@ -797,7 +865,7 @@ route('GET', '/api/admin/users/:id', ({ req, params }) => {
       messages: count('SELECT COUNT(*) n FROM messages WHERE sender = ?', u.id),
       blockedBy: count('SELECT COUNT(*) n FROM blocks WHERE target_id = ?', u.id),
     },
-    reportsGot: db.prepare('SELECT id, reporter, reason, detail, status, at FROM reports WHERE target = ? ORDER BY id DESC LIMIT 50').all(u.id).map(r => ({ ...r, reporterName: r.reporter ? nick(r.reporter) : '(탈퇴)' })),
+    reportsGot: db.prepare('SELECT id, reporter, reason, detail, status, at FROM reports WHERE target = ? ORDER BY id DESC LIMIT 50').all(u.id).map(r => ({ ...r, detail: unseal(r.detail), reporterName: r.reporter ? nick(r.reporter) : '(탈퇴)' })),
     reportsMade: db.prepare('SELECT id, target, reason, status, at FROM reports WHERE reporter = ? ORDER BY id DESC LIMIT 50').all(u.id).map(r => ({ ...r, targetName: r.target ? nick(r.target) : '(탈퇴)' })),
     consents: db.prepare('SELECT item, version, agreed, at FROM consents WHERE user_id = ? ORDER BY id DESC LIMIT 30').all(u.id),
     access: db.prepare('SELECT ip, kind, at FROM access_logs WHERE user_id = ? ORDER BY at DESC LIMIT 10').all(u.id),
@@ -837,14 +905,20 @@ route('GET', '/api/admin/photos/:file', ({ req, res, params }) => {
   if (!fs.existsSync(f)) throw new HttpError(404, '사진이 없어요.');
   return { data: 'data:image/jpeg;base64,' + fs.readFileSync(f).toString('base64') };
 });
+// 대화 내용은 신고를 처리할 권한(act)이 있는 운영자에게만 보여요
+function reportSnapshot(r, canAct) {
+  let snap; try { snap = JSON.parse(unseal(r.snapshot)); } catch { snap = { profile: {}, messages: [] }; }
+  if (!canAct) { snap.messages = []; snap.hidden = true; }
+  return snap;
+}
 route('GET', '/api/admin/reports', ({ req, url }) => {
   const st = url.searchParams.get('status') || 'open';
-  needAdmin(req, 'view', 'reports.list', st);
+  const admin = needAdmin(req, 'view', 'reports.list', st), canAct = A.can(admin.role, 'act');
   const nick = id => (id && (db.prepare('SELECT nickname FROM users WHERE id = ?').get(id) || {}).nickname) || '(탈퇴)';
   const sql = st === 'all' ? 'SELECT * FROM reports ORDER BY id DESC LIMIT 200' : 'SELECT * FROM reports WHERE status = ? ORDER BY id DESC LIMIT 200';
   return db.prepare(sql).all(...(st === 'all' ? [] : [st])).map(r => ({
     id: r.id, target: r.target, targetName: nick(r.target), reporter: r.reporter, reporterName: nick(r.reporter),
-    reason: r.reason, detail: r.detail, snapshot: JSON.parse(r.snapshot), status: r.status, at: r.at, handledAt: r.handled_at,
+    reason: r.reason, detail: unseal(r.detail), snapshot: reportSnapshot(r, canAct), status: r.status, at: r.at, handledAt: r.handled_at,
     targetReports: r.target_ci_hash ? count('SELECT COUNT(*) n FROM reports WHERE target_ci_hash = ?', r.target_ci_hash) : 1,
   }));
 });

@@ -352,6 +352,14 @@ function renderShell() {
 function go(tab) {
   ui.tab = tab;
   $root.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
+  // 운영 모드에서는 2단계 인증을 켜야 회원 정보를 볼 수 있어요
+  if (ui.me.totpRequired && !ui.me.totp) {
+    document.getElementById('main').innerHTML = `<div class="adm-empty"><h2>먼저 2단계 인증을 켜 주세요</h2>
+      <p>회원의 개인정보를 지키기 위해, 2단계 인증을 켠 운영자만 회원 정보를 볼 수 있어요. 휴대폰에 인증 앱(Google Authenticator 등)을 설치하고 1분이면 끝나요.</p>
+      <button class="btn btn-primary" type="button" id="gate-totp">2단계 인증 켜기</button></div>`;
+    document.getElementById('gate-totp').onclick = openMe;
+    return;
+  }
   ({ dash: renderDash, match: renderMatch, reports: renderReports, users: renderUsers, accounts: renderAccounts, logs: renderLogs })[tab]();
   document.getElementById('main').focus({ preventScroll: true });
   window.scrollTo(0, 0);
@@ -467,7 +475,7 @@ async function renderReports() {
         ${r.targetReports > 1 ? `<span class="adm-badge warn">누적 신고 ${r.targetReports}건</span>` : ''}</p>
       ${r.detail ? `<blockquote class="adm-quote">${esc(r.detail)}</blockquote>` : ''}
       ${r.snapshot && r.snapshot.messages && r.snapshot.messages.length ? `<details class="adm-chat"><summary>신고 당시 대화 ${r.snapshot.messages.length}개 보기</summary>
-        <div class="adm-chat-body">${r.snapshot.messages.map(m => `<div class="adm-msg ${m.from}"><span class="adm-msg-who">${m.from === 'target' ? esc(r.targetName) : esc(r.reporterName)}</span><p>${esc(m.text)}</p><time>${fmtDate(m.at)}</time></div>`).join('')}</div></details>` : '<p class="adm-muted adm-small">신고 당시 주고받은 대화가 없어요.</p>'}
+        <div class="adm-chat-body">${r.snapshot.messages.map(m => `<div class="adm-msg ${m.from}"><span class="adm-msg-who">${m.from === 'target' ? esc(r.targetName) : esc(r.reporterName)}</span><p>${esc(m.text)}</p><time>${fmtDate(m.at)}</time></div>`).join('')}</div></details>` : r.snapshot && r.snapshot.hidden ? '<p class="adm-muted adm-small">대화 내용은 신고를 처리하는 권한이 있는 운영자만 볼 수 있어요.</p>' : '<p class="adm-muted adm-small">신고 당시 주고받은 대화가 없어요.</p>'}
       ${r.status === 'open' && can('act') ? `<div class="adm-actions">
         <button class="btn btn-ghost" type="button" data-dismiss="${r.id}">${svg(I.check, 18)}문제 없음</button>
         <button class="btn btn-warn" type="button" data-ban="${r.id}" data-name="${esc(r.targetName)}">이용 제한</button></div>`

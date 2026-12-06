@@ -252,3 +252,49 @@ test('성격·MBTI·체형·몸무게: 목록 밖 값은 버리고, 숨긴 몸�
   assert.ok(!('weight' in seen.details), '숨긴 몸무게는 빠져요');
   assert.equal(seen.details.body, '슬림');
 });
+
+test('로그인 기기: 목록 보기 → 다른 기기 로그아웃', async () => {
+  const phone = '01066660001';
+  const pc = client(), mobile = client();
+  await signup(pc, { phone, gender: 'F', interestedIn: 'M' });
+  // 같은 사람이 휴대폰에서 다시 본인인증하면 로그인돼요
+  const li = await mobile('POST', '/api/identity/dev', { name: '홍길동', phone, gender: 'F', birth: '1995-05-05' }, { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1' });
+  assert.equal(li.data.login, true);
+  const list = await pc('GET', '/api/me/sessions');
+  assert.equal(list.data.length, 2);
+  assert.equal(list.data.filter(s => s.current).length, 1);
+  assert.ok(list.data.some(s => s.device === 'iPhone · Safari'));
+  assert.ok(list.data.every(s => !/\d+\.\d+\.\d+\.\d+$/.test(s.ip)), 'IP는 가려서 보여 줘요');
+  const cur = list.data.find(s => s.current);
+  assert.equal((await pc('DELETE', '/api/me/sessions/' + cur.id)).status, 400);
+  const out = await pc('POST', '/api/me/sessions/others', {});
+  assert.equal(out.data.n, 1);
+  assert.equal((await mobile('GET', '/api/me')).status, 401);
+  assert.equal((await pc('GET', '/api/me')).status, 200);
+});
+
+test('대화와 신고 내용은 DB에 암호화돼서 저장돼요', async () => {
+  const { db } = require('../server');
+  const a = client(), b = client();
+  const ua = await signup(a, { phone: '01055551111', gender: 'F', interestedIn: 'M' });
+  const ub = await signup(b, { phone: '01055552222', gender: 'M', interestedIn: 'F' });
+  const own = await owner();
+  const intro = await own('POST', '/api/admin/intros', { a: ua.user.id, b: ub.user.id, note: '두 분 다 여행을 좋아해요' });
+  assert.equal(intro.status, 200, JSON.stringify(intro.data));
+  await a('POST', '/api/intros/' + intro.data.id, { answer: 'yes' });
+  await b('POST', '/api/intros/' + intro.data.id, { answer: 'yes' });
+  const secret = '비밀 이야기 0101';
+  assert.equal((await a('POST', `/api/matches/${ub.user.id}/messages`, { text: secret })).status, 200);
+  const row = db.prepare('SELECT text FROM messages ORDER BY id DESC LIMIT 1').get();
+  assert.match(row.text, /^e1:/);
+  assert.ok(!row.text.includes(secret));
+  const me = await b('GET', '/api/me');
+  assert.equal(me.data.messages[ua.user.id].at(-1).text, secret);
+  // 신고: DB에는 암호문, 처리 권한이 있는 운영자에게는 원문
+  await b('POST', '/api/reports', { target: ua.user.id, reason: '기타', detail: '상세 사유 0202' });
+  const rep = db.prepare('SELECT snapshot, detail FROM reports ORDER BY id DESC LIMIT 1').get();
+  assert.match(rep.snapshot, /^e1:/); assert.match(rep.detail, /^e1:/);
+  const list = await own('GET', '/api/admin/reports?status=all');
+  const r = list.data.find(x => x.detail === '상세 사유 0202');
+  assert.ok(r && r.snapshot.messages.some(m => m.text === secret));
+});

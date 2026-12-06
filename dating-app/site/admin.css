@@ -285,3 +285,4 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   .adm-tiles-3 { grid-template-columns: 1fr 1fr; }
   .adm-tiles-3 .adm-tile:last-child { grid-column: span 2; }
 }
+.adm-empty h2 { color: var(--text); margin: 0; font-size: 20px; }
